@@ -184,6 +184,8 @@ static void firmware_line(char *out, size_t cap)
     const char *name = "OpenX6X00 BT";
 #elif VFO_RADIO_OPENX6X00
     const char *name = "OpenX6X00";
+#elif VFO_RADIO_THETISSDR
+    const char *name = "ThetisSDR";
 #elif VFO_RADIO_JUPITERSDR
     const char *name = "JupiterSDR";
 #elif VFO_RADIO_SVXCONNECT
@@ -2333,6 +2335,10 @@ static void ui_task(void *arg)
             warn_link = true;
         } else if (st.slice_locked)                  warn = "VFO LOCKED";
 #if !VFO_RX_ONLY
+#if VFO_RADIO_THETISSDR
+        /* Thetis withholds permission for another key during MOX. */
+        else if (st.tx || st.ptt_state != PTT_IDLE) { }
+#endif
         else if (!st.rx_only && !(st.permit & PERMIT_TX_ENABLE)) warn = "TX DISABLED";
 #endif
 
@@ -3204,6 +3210,7 @@ static const struct { const char *radio, *name; bool beta; } FIRMWARES[] = {
     { "websdr",     "WebSDR",     false },
     { "openx6x00",  "OpenX6X00",  false },
     { "jupitersdr", "JupiterSDR", true  },
+    { "thetissdr",  "ThetisSDR",  true  },
     { "svxconnect", "SVXConnect", false },
     { "phone",      "Telephone",  false },
     { "epibeam",    "EpiBeam",    true  },

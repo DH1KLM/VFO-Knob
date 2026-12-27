@@ -131,6 +131,10 @@ typedef struct {
     ptt_fsm_t  ptt;
     bool       tx_own;              /* this key AetherSDR's own microphone's, not ours */
     int64_t    last_pong_us;
+#if VFO_RADIO_THETISSDR
+    bool       explicit_tx_vfo;
+    bool       tx_allowed, tx_a, tx_b, rit_enabled, global_lock, vfo_lock;
+#endif
     bool       tx_enable_seen;
     bool       need_tx_enable;      /* Zeus SDR: say tx_enable once settled */
     bool       need_unkey;          /* Zeus SDR: an unkey owed, to send now */
@@ -163,7 +167,7 @@ static size_t      s_aud_len;
 /* Outbound TX_AUDIO frame: 64-byte header + TX_CHRONO_FRAMES int16 samples
  * -- float32 for Zeus SDR, which drops any other. PSRAM, because internal RAM
  * is the contended resource here. */
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
 #define TXA_BYTES  (64 + TX_CHRONO_FRAMES * 4)
 #else
 #define TXA_BYTES  (64 + TX_CHRONO_FRAMES * 2)
@@ -178,7 +182,7 @@ static uint32_t    s_backoff_ms = 250;
 
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
 /* Zeus SDR leaves MOX as it is when a TCI client goes: the end of its session
  * unkeys nothing (Tci/TciSession.cs Dispose), and only its TX timeout, 120 s
  * as it comes, ends an over nobody ends. So a key leaves an unkey owed until
@@ -257,6 +261,8 @@ static void log_refusal(uint32_t missing)
     if (!missing) {
 #if VFO_RADIO_OPENX6X00
         ESP_LOGW(TAG, "PTT REFUSED by the radio, or not confirmed in time");
+#elif VFO_RADIO_THETISSDR
+        ESP_LOGW(TAG, "PTT refused or not confirmed by Thetis");
 #elif VFO_RADIO_JUPITERSDR
         ESP_LOGW(TAG, "PTT REFUSED by Zeus SDR, or not confirmed in time");
 #else
@@ -291,17 +297,17 @@ static void ptt_dispatch(const ptt_out_t *o)
      * either way. Taken at each key, so a change on the page is the next
      * over's. */
     if (o->send_key) {
-#if VFO_RADIO_AETHERSDR
+#if VFO_RADIO_AETHERSDR || VFO_RADIO_THETISSDR
         S.tx_own = net_prov_tx_mic() == NET_TX_RADIO;
 #endif
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
         s_unkey_owed = UNKEY_OWED;
         trx_q_push(false);
 #endif
         if (S.tx_own) send_cmd("trx:%u,true;",     (unsigned)S.my_trx);
         else          send_cmd("trx:%u,true,tci;", (unsigned)S.my_trx);
     }
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
     /* Zeus SDR stays on the air through a closed socket: ask it plainly
      * first, before any rung that tears the link down. */
     if (o->send_unkey || o->close_socket || o->destroy_socket || o->restart) {
@@ -329,7 +335,7 @@ static void ptt_dispatch(const ptt_out_t *o)
     if (o->entered_tx) {
         /* ...and not at all while AetherSDR transmits its own. */
         if (!S.tx_own) audio_in_set_active(true);
-        ESP_LOGW(TAG, "*** TX ***%s", S.tx_own ? " with AetherSDR's own microphone" : "");
+        ESP_LOGW(TAG, "*** TX ***%s", S.tx_own ? " with radio microphone" : "");
     }
     if (o->left_tx)    { audio_in_set_active(false); ESP_LOGI(TAG, "*** RX ***"); }
     if (o->refused)    log_refusal(o->missing);
@@ -345,11 +351,25 @@ static void ptt_dispatch(const ptt_out_t *o)
 #define MAIN_CHANNEL(f) true
 #endif
 
+#if VFO_RADIO_THETISSDR
+// A session needs both ready and a fresh RX1/A value, in either order.
+static volatile bool waiting_for_vfo;
+static uint32_t last_vfo_query;
+#endif
+
 static void apply_fact(const tci_fact_t *f)
 {
     switch (f->kind) {
 
     case TCI_READY:
+#if VFO_RADIO_THETISSDR
+        if (S.link != RADIO_LINK_GREETING) break;
+        if (S.f_server <= 0) {
+            waiting_for_vfo = true;
+            break;
+        }
+        waiting_for_vfo = false;
+#endif
         taskENTER_CRITICAL(&S_LOCK);
         S.link       = RADIO_LINK_READY;
         S.t_ready_ms = now_ms();
@@ -358,7 +378,7 @@ static void apply_fact(const tci_fact_t *f)
         S.need_audio_start    = !S.audio_blocked;
         S.audio_on            = false;
         S.t_audio_start_ms    = 0;
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
         S.need_tx_enable      = true;
         /* The greeting's trx:false has settled it if Zeus is off the air. */
         S.need_unkey          = s_unkey_owed == UNKEY_OWED;
@@ -393,16 +413,27 @@ static void apply_fact(const tci_fact_t *f)
     case TCI_ACTIVE_SLICE:
         /* We can only FOLLOW focus: the server ignores active_slice SETs and
          * set_in_focus is a stub, so a slice selector is not implementable. */
+#if !VFO_RADIO_THETISSDR
         if (f->i0 >= 0) S.my_trx = (uint8_t)f->i0;
+#endif
         break;
 
     case TCI_VFO: {
         if (f->trx != S.my_trx || f->channel != 0) break;
         uint32_t t = now_ms();
         taskENTER_CRITICAL(&S_LOCK);
+#if VFO_RADIO_THETISSDR
+        if (f->hz <= 0) {
+            taskEXIT_CRITICAL(&S_LOCK);
+            break;
+        }
+#endif
         S.f_server = f->hz;
         if (S.link != RADIO_LINK_READY) {           /* still in the greeting */
             taskEXIT_CRITICAL(&S_LOCK);
+#if VFO_RADIO_THETISSDR
+            if (waiting_for_vfo) apply_fact(&(tci_fact_t){ .kind = TCI_READY });
+#endif
             break;
         }
         ae_class_t cls = antiecho_classify(&S.echo, f->hz, t,
@@ -439,6 +470,10 @@ static void apply_fact(const tci_fact_t *f)
 #if VFO_RADIO_JUPITERSDR
         /* Zeus SDR's MEDIUM and CUSTOM, in the dial's five letters; it takes
          * "med" back. */
+#if VFO_RADIO_THETISSDR
+        if (!strcmp(f->s0, "normal")) { strlcpy(S.agc, "med", sizeof S.agc); break; }
+        if (!strcmp(f->s0, "off")) { strlcpy(S.agc, "fixed", sizeof S.agc); break; }
+#endif
         if (!strcmp(f->s0, "medium")) { strlcpy(S.agc, "med", sizeof S.agc); break; }
         if (!strcmp(f->s0, "custom")) { strlcpy(S.agc, "cust", sizeof S.agc); break; }
 #endif
@@ -449,8 +484,40 @@ static void apply_fact(const tci_fact_t *f)
         if (f->trx == S.my_trx) S.rit_hz = f->i0;
         break;
 
+#if VFO_RADIO_THETISSDR
+    case TCI_RECEIVE_ONLY:
+        S.tx_allowed = !f->b0;
+        break;
+    case TCI_TX_FREQUENCY_EX:
+        /* Older Thetis only reports the TX VFO in the frequency message. */
+        if (!S.explicit_tx_vfo) {
+            S.tx_a = !f->b0;
+            S.tx_b = f->b0;
+        }
+        break;
+    case TCI_VFO_TX:
+        if (f->trx != 0 && f->trx != 1) break;
+        if (!S.explicit_tx_vfo) {
+            S.explicit_tx_vfo = true;
+            S.tx_a = S.tx_b = false;
+        }
+        if (f->trx == 0) S.tx_a = f->b0;
+        if (f->trx == 1) S.tx_b = f->b0;
+        break;
+    case TCI_RIT_ENABLE:
+        if (f->trx == 0) S.rit_enabled = f->b0;
+        break;
+    case TCI_VFO_LOCK:
+        if (f->trx == 0 && f->channel == 0) S.vfo_lock = f->b0;
+        S.slice_locked = S.global_lock || S.vfo_lock;
+        break;
+    case TCI_LOCK:
+        if (f->trx == 0) S.global_lock = f->b0;
+        S.slice_locked = S.global_lock || S.vfo_lock;
+#else
     case TCI_LOCK:
         if (f->trx == S.my_trx) S.slice_locked = f->b0;
+#endif
         break;
 
     case TCI_RX_NB_ENABLE:
@@ -478,7 +545,7 @@ static void apply_fact(const tci_fact_t *f)
         }
         S.tx = S.tx_mask != 0;
         if (f->trx != S.my_trx) break;
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
         if (!f->b0) s_unkey_owed = 0;
         /* A poll's answer while a key or an unkey waits for its echo was
          * asked before it: the echo, still to come, settles it. */
@@ -522,6 +589,9 @@ static void apply_fact(const tci_fact_t *f)
          * from send_tx_frame. Zeus's third field is the reflected power, where
          * AetherSDR's peak is, and it has no ALC. */
         S.tx_mic_dbm = f->f0;
+#endif
+#if VFO_RADIO_THETISSDR
+        if (S.tx_own || S.ptt.state == PTT_IDLE) S.tx_mic_dbm = f->f0;
 #endif
         S.tx_fwd_w   = f->f1;
         S.tx_peak_w  = f->f2;
@@ -684,7 +754,7 @@ static void send_tx_frame(uint32_t receiver, int n)
 #if VFO_RADIO_OPENX6X00 || VFO_RADIO_JUPITERSDR
     mic_level(pcm, n);
 #endif
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
     /* Zeus SDR takes float32 only, and drops anything else unheard. Widened
      * in place from the end: sample i's float lands on int16 samples 2i and
      * 2i+1, both read already by then. */
@@ -730,6 +800,12 @@ static void send_tx_frame(uint32_t receiver, int n)
 static void send_tx_audio(const tci_audio_hdr_t *chrono)
 {
     S.chronos++;
+#if VFO_RADIO_THETISSDR
+    if (!S.tx_allowed || !S.tx_a || S.tx_b || !S.tx || S.tx_own ||
+        S.ptt.state != PTT_ON || chrono->receiver != 0 ||
+        chrono->sample_rate != TX_AUDIO_RATE_HZ || chrono->channels != 1 ||
+        chrono->format != TCI_AUDIO_FMT_INT16 || chrono->length > 4 * TX_CHRONO_FRAMES) return;
+#endif
     if (!s_txa || !s_ws) return;
 #if VFO_RADIO_JUPITERSDR
     const uint32_t ch   = chrono->channels ? chrono->channels : 1;
@@ -768,7 +844,7 @@ static void link_lost(void)
     S.tx_mask = 0;
     memset(S.dsp_has, 0, sizeof S.dsp_has);      /* the next greeting says again */
     s_fd   = -1;
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
     s_trx_qn = 0;                                /* a new session owes nothing */
 #endif
 
@@ -822,6 +898,18 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     switch (id) {
     case WS_EV_CONNECTED:
         S.connects++;
+#if VFO_RADIO_THETISSDR
+        waiting_for_vfo = false;
+        last_vfo_query = now_ms() - 500;
+        S.f_server = 0;
+        S.explicit_tx_vfo = false;
+        S.tx_allowed = S.tx_a = S.tx_b = S.rit_enabled = false;
+        S.global_lock = S.vfo_lock = S.slice_locked = false;
+        S.pending_key = S.pending_toggle = 0;
+        S.rit_hz = 0;
+        S.tx_enable_seen = false;
+        S.my_trx = 0;
+#endif
         S.link = RADIO_LINK_GREETING;
         s_retry_at_us = 0;
         s_rx_len = 0;
@@ -915,7 +1003,12 @@ static uint32_t ptt_permit_now(uint32_t t)
         if (t - S.t_ready_ms >= 500) p |= PERMIT_LINK;
     }
     if (S.n_trx > 0 || S.my_trx == 0)       p |= PERMIT_TRX;
+#if VFO_RADIO_THETISSDR
+    if (S.link == RADIO_LINK_READY && S.tx_allowed && S.tx_a && !S.tx_b &&
+        S.tx_enable_seen && !S.tx) p |= PERMIT_TX_ENABLE;
+#else
     if (S.tx_enable_seen)                   p |= PERMIT_TX_ENABLE;
+#endif
     if (!S.reconcile_armed)                 p |= PERMIT_NO_RECONCILE;
 
     /* A pong within 4 s. Before the first pong arrives we allow it, otherwise
@@ -938,6 +1031,11 @@ static void send_cmd(const char *fmt, ...)
     int n = vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     if (n <= 0 || !s_ws) return;
+#if VFO_RADIO_THETISSDR
+    if (n >= (int)sizeof buf) return;
+    if (!strncmp(buf, "vfo:", 4) && strcmp(buf, "vfo:0,0;") &&
+        (S.link != RADIO_LINK_READY || S.tx || S.slice_locked)) return;
+#endif
     ws_send_text(s_ws, buf, n, pdMS_TO_TICKS(200));
     S.sends++;
 }
@@ -969,6 +1067,12 @@ static void tx_task(void *arg)
         if (S.link == RADIO_LINK_READY && (t - S.t_ready_ms) > 30000)
             s_backoff_ms = 250;
 
+#if VFO_RADIO_THETISSDR
+        if (S.link == RADIO_LINK_GREETING && waiting_for_vfo && t - last_vfo_query >= 500) {
+            last_vfo_query = t;
+            send_cmd("vfo:0,0;");
+        }
+#endif
         if (S.link == RADIO_LINK_GREETING &&
             esp_timer_get_time() > s_greet_deadline_us) {
             ESP_LOGW(TAG, "no greeting within %d ms, reconnecting", GREET_TMO_MS);
@@ -990,6 +1094,13 @@ static void tx_task(void *arg)
                 ptt_fsm_event(&S.ptt, PTT_EV_TAP_KEY, t, permit, &o);
                 ptt_dispatch(&o);
             }
+#if VFO_RADIO_THETISSDR
+            // tx_enable goes low during normal MOX. Only a policy or TX VFO
+            // change requires releasing a locally requested transmission.
+            if ((!S.tx_allowed || !S.tx_a || S.tx_b) &&
+                (S.ptt.state == PTT_ON || S.ptt.state == PTT_REQ_ON))
+                S.pending_unkey = 1;
+#endif
             if (S.pending_unkey) {
                 S.pending_unkey = 0;
                 ptt_fsm_event(&S.ptt, PTT_EV_TAP_UNKEY, t, permit, &o);
@@ -1022,7 +1133,7 @@ static void tx_task(void *arg)
         }
 
         if (S.link != RADIO_LINK_READY && S.link != RADIO_LINK_DEGRADED) continue;
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
         /* At once, settled or not: Zeus SDR may be on the air still. */
         if (S.need_unkey) {
             S.need_unkey = false;
@@ -1050,9 +1161,13 @@ static void tx_task(void *arg)
              * ever started: a TX_CHRONO asks in the session's shape too. */
             send_cmd("audio_samplerate:%d;", AUDIO_RATE_HZ);
             send_cmd("audio_stream_channels:1;");
+#if VFO_RADIO_THETISSDR
+            send_cmd("audio_stream_sample_type:int16;");
+            send_cmd("audio_stream_samples:%d;", TX_CHRONO_FRAMES);
+#endif
 #endif
         }
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
         /* Zeus SDR echoes tx_enable as a client says it, as ExpertSDR2's
          * clients expect: its greeting's is false until then, and with it the
          * knob's permit. Whether a key is taken stays the server's. */
@@ -1090,7 +1205,7 @@ static void tx_task(void *arg)
                      (unsigned)S.my_trx, AUDIO_RATE_HZ);
         }
 
-#if VFO_RADIO_JUPITERSDR
+#if VFO_RADIO_JUPITERSDR && !VFO_RADIO_THETISSDR
         /* Zeus SDR says nothing when MOX changes -- only the client that keys
          * hears its trx echoed -- so ask: often while anyone is on the air,
          * so that an over ended there (its TX timeout, its MOX button) ends
@@ -1166,6 +1281,9 @@ int64_t radio_tune_by(int32_t detents, uint8_t accel_mult, int32_t step_hz)
     uint32_t t = now_ms();
     int64_t f;
     taskENTER_CRITICAL(&S_LOCK);
+#if VFO_RADIO_THETISSDR
+    if (S.link != RADIO_LINK_READY || S.tx || S.slice_locked) detents = 0;
+#endif
     if (detents) {
         if (S.tune.step_hz != step_hz) tune_set_step(&S.tune, step_hz);
         tune_apply(&S.tune, detents, accel_mult, SEND_GATE_MS, TUNE_LO_HZ, TUNE_HI_HZ);
@@ -1228,6 +1346,9 @@ void radio_set_rit(int32_t hz)
      * and let a later GET correct it if the rig disagrees. */
     taskENTER_CRITICAL(&S_LOCK);
     S.rit_hz = hz;
+#if VFO_RADIO_THETISSDR
+    S.rit_enabled = hz != 0;
+#endif
     taskEXIT_CRITICAL(&S_LOCK);
     send_cmd("rit_offset:%u,%ld;", (unsigned)S.my_trx, (long)hz);
     send_cmd("rit_enable:%u,%s;", (unsigned)S.my_trx, hz ? "true" : "false");
@@ -1235,6 +1356,9 @@ void radio_set_rit(int32_t hz)
 
 void radio_goto_freq(int64_t hz)
 {
+#if VFO_RADIO_THETISSDR
+    if (hz <= 0 || S.link != RADIO_LINK_READY || S.tx || S.slice_locked) return;
+#endif
     /* Route through the same model the knob uses, so the echo ring sees it and
      * the jump is not mistaken for a remote change. */
     uint32_t t = now_ms();
@@ -1300,12 +1424,18 @@ void radio_get_status(radio_status_t *o)
     if (!o) return;
     memset(o, 0, sizeof *o);          /* what TCI has no word for stays zero */
     taskENTER_CRITICAL(&S_LOCK);
+#if VFO_RADIO_THETISSDR
+    o->rx_only = !S.tx_allowed || !S.tx_a || S.tx_b;
+#endif
     o->link       = S.link;
     o->f_display  = S.tune.f_display;
     o->f_server   = S.f_server;
     o->filt_lo    = S.filt_lo;
     o->filt_hi    = S.filt_hi;
     o->rit_hz     = S.rit_hz;
+#if VFO_RADIO_THETISSDR
+    if (!S.rit_enabled) o->rit_hz = 0;
+#endif
     o->smeter_dbm = S.smeter_dbm;
     o->tx_mic_dbm = S.tx_mic_dbm;
     o->tx_fwd_w   = S.tx_fwd_w;

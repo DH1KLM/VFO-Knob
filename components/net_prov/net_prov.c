@@ -270,6 +270,17 @@
 #define DEFAULT_PORT 50001           /* OpenX6X00's TCI server (src/tci_server.h) */
 #define DEFAULT_USER ""
 #define DEFAULT_PASS ""
+#elif VFO_RADIO_THETISSDR
+#define KEY_HOST "thhost"
+#define KEY_RLIST "thlist"
+#define KEY_RSEL "thsel"
+#define KEY_PORT "thport"
+#define KEY_USER "thuser"
+#define KEY_PASS "thpass"
+#define DEFAULT_HOST ""
+#define DEFAULT_PORT 50001
+#define DEFAULT_USER ""
+#define DEFAULT_PASS ""
 #elif VFO_RADIO_JUPITERSDR
 #define KEY_HOST     "jshost"
 #define KEY_RLIST    "jslist"    /* the computers, one in use: see below */
@@ -524,6 +535,7 @@ int net_prov_hosts_elsewhere(net_radio_t *out, int max)
 {
     static const struct { const char *list, *host, *who; } FW[] = {
         { "hlist", "host", "AetherSDR" },  { "rlist", "rhost", "Icom" },
+        { "thlist", "thhost", "ThetisSDR" },
         { "oxlist", "oxhost", "OpenX6X00" }, { "jslist", "jshost", "Zeus SDR" },
         { "fxlist", "fxhost", "FlexRadio" }, { "k4list", "k4host", "K4" },
         { "kwrlist", "kwhost", "KiwiSDR" }, { "owlist", "owhost", "OpenWebRX" },
@@ -885,7 +897,12 @@ void net_prov_load_settings(void)
     if (kv_get_u8(h, "beamn", &v) == ESP_OK && (v == 4 || v == 8)) s_beam_n = v;
     if (kv_get_u8(h, "beamd", &v) == ESP_OK && v < s_beam_n) s_beam_dir = v;
     if (kv_get_u8(h, "jackdb", &v) == ESP_OK && v <= NET_PROV_JACK_DB_MAX && v % 3 == 0) s_jack_db = v;
-    if (kv_get_u8(h, "txmic", &v) == ESP_OK && v <= NET_TX_RADIO) s_tx_mic = v;
+#if VFO_RADIO_THETISSDR
+#define TX_MIC_KEY "thtxmic"
+#else
+#define TX_MIC_KEY "txmic"
+#endif
+    if (kv_get_u8(h, TX_MIC_KEY, &v) == ESP_OK && v <= NET_TX_RADIO) s_tx_mic = v;
     if (kv_get_u8(h, "sattrk", &v) == ESP_OK && v <= NET_SAT_REVERSE) s_sat_track = v;
 #if NET_PROV_CHAN_STEP
     {
@@ -1587,7 +1604,7 @@ void net_prov_save_tx_mic(uint8_t src)
 {
     if (src > NET_TX_RADIO || src == s_tx_mic) return;
     s_tx_mic = src;
-    kv_set_u8(kv(), "txmic", src);
+    kv_set_u8(kv(), TX_MIC_KEY, src);
     kv_commit_now(kv());
 }
 
