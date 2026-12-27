@@ -353,12 +353,17 @@ static esp_err_t config_get(httpd_req_t *r)
 #if NET_PROV_CHAN_STEP
     snprintf(chstep, sizeof chstep, "\"chstep\":%ld,", (long)net_prov_chan_step());
 #endif
+    /* The IC-9700's uplink in satellite mode (GitHub #18): the same. */
+    char sattrk[16] = "";
+#if NET_PROV_SAT_TRACK
+    snprintf(sattrk, sizeof sattrk, "\"sattrk\":%u,", (unsigned)net_prov_sat_track());
+#endif
     /* The password is deliberately not returned. The page sends one only when
      * the field is non-empty, so a save does not have to round-trip it. */
     int n = snprintf(buf, sizeof buf,
              "{\"host\":\"%s\",\"port\":%u,\"ssid\":\"%s\","
              "\"vol\":%u,\"mic\":%u,\"mich\":%u,"
-             "\"jack\":%u,\"txmic\":%u,\"sattrk\":%u,%s\"lockptt\":%u,\"bright\":%u,\"turn\":%u,\"beamn\":%u,"
+             "\"jack\":%u,\"txmic\":%u,%s%s\"lockptt\":%u,\"bright\":%u,\"turn\":%u,\"beamn\":%u,"
              "\"user\":\"%s\",\"defaultpw\":%s,\"pwforce\":%s,\"otah\":%u,"
              "\"ss\":%u,\"ssa\":%u,\"ssd\":%u,\"ssb\":%u,\"tz\":\"%s\",\"h24\":%s,"
              "\"ckface\":%u,\"cksec\":%s,"
@@ -368,7 +373,7 @@ static esp_err_t config_get(httpd_req_t *r)
              host, (unsigned)c->radio_port, ssid,
              (unsigned)net_prov_volume(), (unsigned)net_prov_mic_gain(),
              (unsigned)net_prov_mic_gain_headset(),
-             (unsigned)net_prov_jack_db(), (unsigned)net_prov_tx_mic(), (unsigned)net_prov_sat_track(),
+             (unsigned)net_prov_jack_db(), (unsigned)net_prov_tx_mic(), sattrk,
              chstep, (unsigned)net_prov_lock_ptt(),
              (unsigned)net_prov_brightness(),
              (unsigned)net_prov_turned(), (unsigned)net_prov_beam_dirs(),
@@ -597,7 +602,10 @@ static esp_err_t config_post(httpd_req_t *r)
         audio_out_set_jack_level(net_prov_jack_db());
     }
     if (field_num(body, "txmic", &v)) net_prov_save_tx_mic((uint8_t)clampl(v, NET_TX_KNOB, NET_TX_RADIO));
+#if NET_PROV_SAT_TRACK
+    /* The network Icom's alone (net_prov.h): elsewhere the field is ignored. */
     if (field_num(body, "sattrk", &v)) net_prov_save_sat_track((uint8_t)clampl(v, NET_SAT_OFF, NET_SAT_REVERSE));
+#endif
     if (field_num(body, "lockptt", &v) && (v == 0 || v == 1)) net_prov_save_lock_ptt(v);
     /* The PTT slab: 1 held to transmit, 0 a toggle. From the next press. */
     if (field_num(body, "ptthold", &v) && (v == 0 || v == 1)) net_prov_save_ptt_hold(v);
@@ -1240,7 +1248,7 @@ static esp_err_t wifi_post_h(httpd_req_t *r)
     return send_json(r, "{\"ok\":true}");
 }
 
-#if !VFO_RADIO_SETUP && !VFO_RADIO_SVXCONNECT && !VFO_RADIO_PHONE && !VFO_RADIO_KIWI && !VFO_RADIO_TAILCHASER
+#if !VFO_RADIO_SETUP && !VFO_RADIO_SVXCONNECT && !VFO_RADIO_PHONE && !VFO_RADIO_KIWI
 /* ------------------------------------------------------------- the radios
  *
  * The radios the knob knows, one in use (see net_prov.h):
@@ -2058,10 +2066,10 @@ static esp_err_t sdr_test_h(httpd_req_t *r)
  * Behind the page's login like everything here. Nothing that transmits:
  * neither PTT nor a tune cycle, on the page or in the API, and no setting at
  * all while the radio is on the air. Not for the setup firmware, which has
- * no radio, nor svxconnect's reflector, nor the clock, the weather, the WiFi
- * Test or TailChaser. */
+ * no radio, nor svxconnect's reflector, nor the clock, the weather or the WiFi
+ * Test. */
 #define RADIO_PAGE (!VFO_RADIO_SETUP && !VFO_RADIO_SVXCONNECT && !VFO_RADIO_PHONE && !VFO_RADIO_CLOCK && \
-                    !VFO_RADIO_WEATHER && !VFO_RADIO_WIFITEST && !VFO_RADIO_TAILCHASER && !VFO_RADIO_TCTAG)
+                    !VFO_RADIO_WEATHER && !VFO_RADIO_WIFITEST)
 
 /* ------------------------------------------ Bluetooth headset or speaker */
 

@@ -3,9 +3,10 @@
 # headset's mix and a Bluetooth headset's or speaker's level,
 # components/kiwi_proto, components/owrx_proto, and the owners' limits -- the web SDR's and the kiwi
 # firmware's receiver's -- against a mock receiver, in the clear and behind
-# TLS; and the openwebrx firmware's pages (components/webcfg) in headless
-# Chromium against its mock. No cross-compiler; of ESP-IDF only its mbedTLS
-# sources, for the receivers' TLS, where its tree is (below).
+# TLS; the openwebrx firmware's pages (components/webcfg) in headless
+# Chromium against its mock; and a release that takes a firmware off the
+# list. No cross-compiler; of ESP-IDF only its mbedTLS sources, for the
+# receivers' TLS, and its cJSON, where its tree is (below).
 #
 #   cmake -B build_host -S test/host
 #   cmake --build build_host
@@ -79,8 +80,6 @@ add_library(vfo_core STATIC
     ${CORE}/src/wifitest.c
     ${CORE}/src/civ_link.c
     ${CORE}/src/icom_power.c
-    ${CORE}/src/tag.c
-    ${CORE}/src/tag_hist.c
 )
 target_include_directories(vfo_core PUBLIC ${CORE}/include)
 target_compile_options(vfo_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -97,6 +96,30 @@ foreach(t test_tci_parse test_echo_ring test_tune test_ptt_fsm fuzz_tci test_civ
     target_compile_options(${t} PRIVATE -Wall -Wextra)
     add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+# The icom firmware's client itself (components/icom_client/icom_client.c, as
+# the firmware builds it, on vfo_core's PTT and tuning), against stand-in
+# radios (tools/mock_icom.py): an IC-7300MK2's 48 kHz beside the 24 kHz of the
+# others, its overs packet by packet, keys refused, late or lost, sessions
+# lost during an over. shim_icom first, for what the shared shim lacks.
+set(ICOM ${CMAKE_CURRENT_SOURCE_DIR}/../../components/icom_client)
+find_package(Threads REQUIRED)
+add_executable(icom_host src/icom_host.c shim/shim.c ${ICOM}/icom_client.c)
+target_include_directories(icom_host PRIVATE shim_icom shim ${ICOM}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/audio/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/net_prov/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/radio/include)
+target_compile_definitions(icom_host PRIVATE _GNU_SOURCE VFO_RADIO_ICOM=1)
+target_link_libraries(icom_host PRIVATE vfo_core Threads::Threads m)
+target_compile_options(icom_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME icom_client
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/icom_client.py
+                     --host $<TARGET_FILE:icom_host>
+                     --mock ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mock_icom.py)
+    set_tests_properties(icom_client PROPERTIES TIMEOUT 180 LABELS mock)
+endif()
 
 # The FlexRadio API's parsing (components/flex_client/flex_parse.c): pure C,
 # taken here as the knob takes it -- discovery packets and memory statuses
@@ -263,80 +286,43 @@ target_link_libraries(test_wifitest PRIVATE vfo_core)
 target_compile_options(test_wifitest PRIVATE -Wall -Wextra)
 add_test(NAME test_wifitest COMMAND test_wifitest)
 
-# TailChaser's callsign tag (components/vfo_core/src/tag.c): the format against
-# TailChaser's vectors.json (src/tag_vectors.h), and the decoder on tags made
-# here and on noise alone. TailChaser's recordings are not in the repository:
-# -D TAG_WAV_DIR=<their folder> reads them too.
-set(TAG_WAV_DIR "" CACHE PATH "TailChaser's tag recordings (optional)")
-add_executable(test_tag src/test_tag.c)
-target_link_libraries(test_tag PRIVATE vfo_core)
-target_compile_options(test_tag PRIVATE -Wall -Wextra -O2)
-add_test(NAME test_tag COMMAND test_tag)
-if(TAG_WAV_DIR)
-    set_tests_properties(test_tag PROPERTIES ENVIRONMENT "TAG_WAV_DIR=${TAG_WAV_DIR}")
-endif()
-# ...and a tool that reads it in any WAV: tag_wav FILE... (-v: every reading).
-add_executable(tag_wav src/tag_wav.c)
-target_link_libraries(tag_wav PRIVATE vfo_core)
-target_compile_options(tag_wav PRIVATE -Wall -Wextra -O2)
-
-# The TailChaser firmware's API without the network
-# (components/tailchaser_client/tc_proto.c): a node's status as TailChaser
-# writes it -- a transmit site with its receive site inside, a simplex node,
-# a receive site not answering -- the block, errors, the S-meter, HTTP
-# answers whole and cut short, the addresses the page takes. cJSON is
-# ESP-IDF's, as the knob has it.
-set(TAILCHASER ${CMAKE_CURRENT_SOURCE_DIR}/../../components/tailchaser_client)
-if(NOT CJSON_DIR)
-    foreach(_idf "$ENV{IDF_PATH}" "$ENV{HOME}/esp/esp-idf")
-        if(NOT CJSON_DIR AND _idf AND EXISTS "${_idf}/components/json/cJSON/cJSON.c")
-            set(CJSON_DIR "${_idf}/components/json/cJSON")
-        endif()
+# The firmwares no longer made (RETIRED, tools/release.sh): out of every list,
+# never released again, and the knobs that still run one left as they are.
+# tools/release.sh itself, in a repository made for the run with stand-ins for
+# the build and the signing, and on what it publishes there the knob's own
+# update code: components/ota whole, and the setup firmware's picker out of
+# main/app_main.c (lift.py). shim_ota first, for what the shared shim lacks;
+# mbedTLS's SHA-256 is ESP-IDF's, as above, and so is cJSON.
+find_package(Python3 COMPONENTS Interpreter)
+set(_cjson "${MBEDTLS_DIR}/../../json/cJSON")
+if(Python3_FOUND AND MBEDTLS_DIR AND EXISTS "${_cjson}/cJSON.c")
+    set(_app ${CMAKE_CURRENT_SOURCE_DIR}/../../main/app_main.c)
+    set(_pick ${CMAKE_CURRENT_BINARY_DIR}/ota_host/setup_pick.inc)
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ota_host)
+    add_custom_command(OUTPUT ${_pick}
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/lift.py ${_app} ${_pick}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lift.py ${_app} VERBATIM)
+    foreach(_who radio setup)
+        add_executable(ota_host_${_who} src/ota_host.c ${CMAKE_CURRENT_SOURCE_DIR}/../../components/ota/ota.c)
+        target_include_directories(ota_host_${_who} PRIVATE shim_ota shim ${_cjson}
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../components/ota/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../components/sd_cache/include)
+        target_compile_definitions(ota_host_${_who} PRIVATE _GNU_SOURCE)
+        target_link_libraries(ota_host_${_who} PRIVATE mbedtls_host)
+        target_compile_options(ota_host_${_who} PRIVATE -Wall -Wextra)
     endforeach()
-endif()
-if(CJSON_DIR)
-    if(NOT TARGET cjson_host)
-        add_library(cjson_host STATIC ${CJSON_DIR}/cJSON.c)
-        target_include_directories(cjson_host PUBLIC ${CJSON_DIR})
-    endif()
-    add_library(tc_proto STATIC ${TAILCHASER}/tc_proto.c)
-    target_include_directories(tc_proto PUBLIC ${TAILCHASER})
-    target_link_libraries(tc_proto PUBLIC cjson_host m)
-    target_compile_options(tc_proto PRIVATE -Wall -Wextra)
-    add_executable(test_tc_proto src/test_tc_proto.c)
-    target_link_libraries(test_tc_proto PRIVATE tc_proto)
-    target_compile_options(test_tc_proto PRIVATE -Wall -Wextra)
-    add_test(NAME test_tc_proto COMMAND test_tc_proto)
-
-    # The client itself (tailchaser_client.c, tc_http.c, tc_web.c) on the PC
-    # -- its task, its HTTP over the PC's sockets, a tailnet of shim_tc's,
-    # its web endpoints on the shim's server -- against tools/
-    # mock_tailchaser.py: repeaters set on the page, the status on the face,
-    # the dial, blocks asked and done, refused keys, a node gone and back,
-    # the tailnet, and no key in the log or on the page.
-    add_executable(tailchaser_host
-        src/tailchaser_host.c
-        shim/shim.c
-        shim/shim_httpd.c
-        shim_tc/tc_ts_host.c
-        ${TAILCHASER}/tailchaser_client.c
-        ${TAILCHASER}/tc_http.c
-        ${TAILCHASER}/tc_web.c
-        ${TAILCHASER}/tc_audio.c)
-    # shim_tc first, for its esp_netif.h and esp_mac.h.
-    target_include_directories(tailchaser_host PRIVATE shim_tc shim ${TAILCHASER}/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/radio/include)
-    target_compile_definitions(tailchaser_host PRIVATE _GNU_SOURCE VFO_RADIO_TAILCHASER=1)
-    target_link_libraries(tailchaser_host PRIVATE tc_proto vfo_core Threads::Threads m)
-    target_compile_options(tailchaser_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare)
-    find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_FOUND)
-        add_test(NAME tailchaser_client
-                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_tailchaser_client.py
-                         --host $<TARGET_FILE:tailchaser_host>
-                         --mock ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mock_tailchaser.py)
-        set_tests_properties(tailchaser_client PROPERTIES TIMEOUT 300 LABELS mock)
-    endif()
+    target_sources(ota_host_setup PRIVATE ${_pick} ${_cjson}/cJSON.c)
+    target_compile_definitions(ota_host_setup PRIVATE VFO_RADIO_SETUP=1)
+    target_include_directories(ota_host_setup PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/ota_host
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/vfo_core/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/net_prov/include)
+    add_test(NAME retired
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/retired.py
+                     --root ${CMAKE_CURRENT_SOURCE_DIR}/../..
+                     --radio $<TARGET_FILE:ota_host_radio>
+                     --setup $<TARGET_FILE:ota_host_setup>)
+    set_tests_properties(retired PROPERTIES TIMEOUT 120)
 endif()
 
 # The Clock firmware's alarms (components/vfo_core/src/alarm.c): due at
@@ -700,6 +686,37 @@ if(KIWI_TLS)
     target_link_libraries(flex_web_host PRIVATE kiwi_proto vfo_core ${KIWI_TLS_LIBS} Threads::Threads)
     target_compile_options(flex_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
                            -Wno-format-truncation)
+    # ...and five firmwares' with no endpoints of their own here, for the
+    # settings a page shows on one and not on another (cfg_web.py): the
+    # IC-9700's uplink in satellite mode and FM and AM's channel step, the
+    # network Icom's alone. Both Bluetooth builds carry their family's
+    # define too, as in the firmware's CMakeLists.txt.
+    foreach(_r svx icom icombt openx6x00 openx6bt)
+        add_executable(${_r}_web_host
+            src/cfg_web_host.c
+            src/web_stubs.c
+            shim/shim.c
+            shim/shim_httpd.c
+            ${_pages}
+            ${CMP}/webcfg/webcfg.c
+            ${CMP}/radio/radio_found.c
+            ${KIWI_TLS_SRCS})
+        target_include_directories(${_r}_web_host PRIVATE shim ${KIWI}
+                                   ${CMP}/net_prov/include ${CMP}/radio/include ${CMP}/webcfg/include
+                                   ${CMP}/ota/include ${CMP}/bt_link/include ${CMP}/ui/include
+                                   ${CMP}/usb_net/include ${CMP}/audio/include ${CMP}/board/include
+                                   ${CMP}/netlog/include ${CMP}/wallclock/include)
+        target_link_libraries(${_r}_web_host PRIVATE kiwi_proto vfo_core ${KIWI_TLS_LIBS} Threads::Threads)
+        target_compile_options(${_r}_web_host PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+                               -Wno-format-truncation)
+    endforeach()
+    target_compile_definitions(openx6x00_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_OPENX6X00=1)
+    target_compile_definitions(openx6bt_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_OPENX6BT=1
+                               VFO_RADIO_OPENX6X00=1 VFO_BT_RADIO=1)
+    target_compile_definitions(svx_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_SVXCONNECT=1)
+    target_compile_definitions(icom_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_ICOM=1)
+    target_compile_definitions(icombt_web_host PRIVATE _GNU_SOURCE KIWI_RTC_SHIM VFO_RADIO_ICOMBT=1
+                               VFO_RADIO_ICOM=1 VFO_BT_RADIO=1)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter)
@@ -809,6 +826,19 @@ if(Python3_FOUND)
     # them refuses; the page's option, offered for a KST_ headset alone,
     # ticked and unticked -- with web_stubs.c's second chip standing in
     # (VFO_STUB_BT_NAME). Without a Chromium, the endpoint alone.
+    # ...and the two settings that are the network Icom's alone (GitHub #18,
+    # #34): no row for either on SVXConnect, OpenX6X00 or Bluetooth Icom,
+    # as a browser lays it out -- before the knob's settings arrive, after,
+    # and read again -- and none in their API; on the network Icom's, both
+    # shown, chosen, saved and read back.
+    if(TARGET svx_web_host)
+        add_test(NAME cfg_web
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/cfg_web.py
+                         --svx $<TARGET_FILE:svx_web_host> --icom $<TARGET_FILE:icom_web_host>
+                         --icombt $<TARGET_FILE:icombt_web_host> --openx6bt $<TARGET_FILE:openx6bt_web_host>
+                         --openx6x00 $<TARGET_FILE:openx6x00_web_host>)
+        set_tests_properties(cfg_web PROPERTIES TIMEOUT 300 LABELS mock)
+    endif()
     if(TARGET flex_web_host AND TARGET owrx_web_host)
         add_test(NAME bt_web
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/bt_web.py

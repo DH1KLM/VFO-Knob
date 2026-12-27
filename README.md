@@ -3,7 +3,7 @@
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-on6ure-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/on6ure)
 
 A hardware VFO knob and control head for [AetherSDR](https://github.com/aethersdr/AetherSDR),
-FlexRadio, the Icom IC-705, IC-7610, IC-9700 and IC-R8600, and the Xiegu X6100 and X6200 on
+FlexRadio, the Icom IC-705, IC-7300MK2, IC-7610, IC-9700 and IC-R8600, and the Xiegu X6100 and X6200 on
 [OpenX6X00](https://github.com/Guru-RF/OpenX6X00), built on the Waveshare ESP32-S3-Knob-Touch-LCD-1.8. Tune,
 change step, key the transmitter, watch the S-meter — over a USB-C cable or
 over WiFi. And, with firmware of their own, SVXConnect, a talkgroup knob for
@@ -31,13 +31,17 @@ protocol — the one RS-BA1 and wfview use — with receive and transmit audio,
 so knob and radio are a complete station with no computer in between. Its face
 wears Icom's colours, so which radio a knob is for shows at a glance. The same
 firmware runs the IC-7610, with MAIN or SUB and its antennas on a swipe, the
-IC-9700 on 2 m, 70 cm and 23 cm, and the IC-R8600 receiver, 10 kHz to 3 GHz,
+IC-9700 on 2 m, 70 cm and 23 cm, the IC-7300MK2 on HF, 6 m and 4 m, and the
+IC-R8600 receiver, 10 kHz to 3 GHz,
 which it never keys. The IC-7300MK2 uses 48 kHz LAN audio and has its
 squelch on the knob: [@s53zo](https://github.com/s53zo) added both in
-[#59](https://github.com/Guru-RF/VFO-Knob/pull/59) and checked the radio's
-login, CI-V reads and receive audio packets with a LAN bench client of their
-own. The knob itself has not yet been tried on one: its playback, transmit
-audio and PTT still await that test. The
+[#59](https://github.com/Guru-RF/VFO-Knob/pull/59) and
+[tried the knob on their own radio](https://github.com/Guru-RF/VFO-Knob/pull/59#issuecomment-7984967109):
+fifteen minutes of clear reception, the audio back after a reconnect, tuning
+both ways and the receive controls. Its PTT and transmit audio have been
+tested against a stand-in radio on a PC, not yet on the radio itself, and you
+set its modulation input to LAN yourself:
+[the IC-7300MK2](docs/icom.md#the-ic-7300mk2). The
 IC-7760 and IC-905 (up to 10 GHz) are based on wfview's descriptions and
 still await tests on the radios. A radio on a network cable left in **Standby (for Remote
 Control)** — the IC-7610, IC-9700 or IC-R8600 — is switched on when the knob
@@ -126,20 +130,6 @@ for a knob whose links drop: the signal, every drop and the reason the access
 point gave, pings to the router, your radio and the internet, and the
 networks round it. After an hour or more it says in a few words what is
 wrong, and its report goes into a problem report. See [WiFi Test](#wifi-test).
-
-With the **TailChaser** firmware the knob is a remote for
-[TailChaser](https://github.com/Guru-RF/TailChaser) repeaters, over their
-API: on the LAN, over the internet, or over your own tailnet (Tailscale) from
-anywhere. A repeater a detent, every one read all the time; who is talking
-and their signal; what the repeater transmits on the jack or a Bluetooth
-speaker; its receiver and transmitter blocked from the knob. See
-[TailChaser](#tailchaser).
-
-With the **TailChaser Tag** firmware (a beta) the knob listens, through its
-own microphone, to a TailChaser repeater played in the room, and reads the
-callsign tag hidden under its audio: who is talking, and a list of who was.
-No API and no network path to the repeater, only its sound. See
-[TailChaser Tag](#tailchaser-tag).
 
 ---
 
@@ -904,48 +894,6 @@ more where the links drop, read what it says, and paste its report into a
 | **A tap** | Anywhere: the address card, for the configuration page. Held three seconds: **FIRMWARE?**, the way back to the setup firmware's list, and from there to the radio's firmware, its settings as they were. |
 | **Kept** | The hosts, across a restart; the counts start again with each start. No screensaver and never dark until set. No PTT, no swipes, no audio and no Bluetooth. |
 
-## TailChaser
-
-The TailChaser firmware (`vfo-knob-tailchaser`) is a remote for
-[TailChaser](https://github.com/Guru-RF/TailChaser) repeaters, over their
-API, on SVXConnect's face. The knob itself never transmits. Step by step:
-[the TailChaser guide](docs/tailchaser.md).
-
-<p align="center">
-  <img src="docs/tailchaser/03-talkgroup.svg" width="320" alt="The TailChaser face: ON4ABC on TG 206 sent by ON0ORA, on the air, its voice on the gold line outside the S-meter">
-</p>
-
-| | |
-|---|---|
-| **The repeaters** | Up to eight, each by its address and API key, made in the node's admin portal: a read key watches, a control key may also block. On the LAN, over the internet, or over your own tailnet: the knob joins it as a device of its own, with an auth key or a login, and finds the repeaters by their names. |
-| **The dial** | A repeater a detent, every one read all the time, so a turn shows the next at once. A repeater that becomes busy is shown by itself, once the one shown has been quiet and the knob left alone for 20 s (set on the page; 0: only the dial). |
-| **The face** | The repeater's receiver on the S-meter, in S-points on its own scale; who is talking: the talkgroup's talker as long as the repeater sends the over, **LOCAL** for a voice on its input, **CARRIER** for a signal with no voice, or who spoke last; the talkgroup; the name, output, shift and tone; **RX** and **TX**, the blocks; the transmitter on the slab, **TX** in red while it is keyed; the local time under it. |
-| **Listening** | What the repeater shown transmits, once its `[status] monitor = true`: on the jack, a Bluetooth headset or speaker, its level the thin gold line outside the S-meter. The volume is the knob's; the speaker beside it mutes every repeater. |
-| **Blocking** | Hold **STANDBY**: the repeater's receiver or transmitter blocked, or opened again, a tap each. A block stays on the repeater until it is released, on the knob, the page or the repeater's admin portal. |
-| **Kept** | The repeaters, their names and keys (never shown again), the hold, the muted speaker, the volume and the repeater shown, across a restart. |
-
-## TailChaser Tag
-
-The TailChaser Tag firmware (`vfo-knob-tctag`, a beta) reads who is talking
-on a [TailChaser](https://github.com/Guru-RF/TailChaser) repeater from the
-callsign tag the repeater hides under its audio, about 38 dB under the
-speech, heard through the knob's own microphone from a radio or speaker
-nearby. The knob never transmits, and nothing it hears leaves it: only the
-callsigns read are kept. Step by step:
-[the TailChaser Tag guide](docs/tctag.md).
-
-<p align="center">
-  <img src="docs/tctag/03-on-air.svg" width="320" alt="The TailChaser Tag face: ON4ABC on the air, NETWORK, heard for 12 s">
-</p>
-
-| | |
-|---|---|
-| **What it needs** | A TailChaser repeater sending the tag (format v0, which may still change), played near the knob; an SD card for the list; WiFi for the page, the updates and the clock. |
-| **The face** | The list, an over at a time, newest first: **LISTENING** or **ON THE AIR**, the callsign, **LOCAL** or **NETWORK**, when and for how long, and how well the tag is heard now. The dial goes back through the older ones. |
-| **Placement** | Tap the microphone: the level in the tag's band against the room and the loudest of the last seconds, and what to do — closer, further, or a good place. |
-| **Speech** | Optional: each new callsign said out loud on the jack or a Bluetooth speaker, in a voice made by ElevenLabs with your own key, kept on the card. |
-| **Kept** | The last 100 overs, on the SD card. Nothing heard is recorded. |
-
 ## A Bluetooth headset
 
 The board carries an ESP32 beside the ESP32-S3, with the classic Bluetooth the
@@ -1010,7 +958,7 @@ with **Use now** — see [SmartLink](#smartlink).
 With the radio connected, the page opens on its **controls** instead, in the
 knob's own colours: the frequency, typed or stepped, band, mode, filter, AGC,
 the preamp or RF gain, power, the tuner, the squelch where the receiver has
-one (the IC-705, the IC-9700, the IC-R8600, a Kiwi), MAIN/SUB and the antenna, RIT, the
+one (the IC-705, the IC-7300MK2, the IC-9700, the IC-R8600, a Kiwi), MAIN/SUB and the antenna, RIT, the
 [web SDR](#web-sdrs) and its balance, and the knob's volume and mic gain —
 everything the knob can set on the radio, and
 nothing that transmits. **Config** leads to the settings above, the radio
@@ -1130,7 +1078,7 @@ row and the face's **NO SD CARD** and **SD CARD FAULT** say when the card
 it again should it answer later.
 
 There is one firmware per radio, `vfo-knob-<radio>` — `vfo-knob-aethersdr`,
-`vfo-knob-icom`, `vfo-knob-icombt`, `vfo-knob-openx6x00`, `vfo-knob-multiflex`, `vfo-knob-k4`, `vfo-knob-jupitersdr`, `vfo-knob-thetissdr`, `vfo-knob-svxconnect`, `vfo-knob-ubersdr`, `vfo-knob-kiwi`, `vfo-knob-owrx`, `vfo-knob-websdr`, `vfo-knob-phone`, `vfo-knob-epibeam`, `vfo-knob-adsb`, `vfo-knob-ais`, `vfo-knob-clock`, `vfo-knob-weather`, `vfo-knob-wifitest`, `vfo-knob-tailchaser` and `vfo-knob-tctag` — and each has its own update
+`vfo-knob-icom`, `vfo-knob-icombt`, `vfo-knob-openx6x00`, `vfo-knob-multiflex`, `vfo-knob-k4`, `vfo-knob-jupitersdr`, `vfo-knob-thetissdr`, `vfo-knob-svxconnect`, `vfo-knob-ubersdr`, `vfo-knob-kiwi`, `vfo-knob-owrx`, `vfo-knob-websdr`, `vfo-knob-phone`, `vfo-knob-epibeam`, `vfo-knob-adsb`, `vfo-knob-ais`, `vfo-knob-clock`, `vfo-knob-weather` and `vfo-knob-wifitest` — and each has its own update
 channel, `firmware/<radio>/`,
 so a knob is only ever offered its own releases. It also refuses to install
 another radio's firmware as an update; switching radios is a deliberate choice
@@ -1144,8 +1092,11 @@ manifests — only the channels `tools/release.sh` names, and a radio is
 released only once it is named there; one it also lists under `BETA` gets
 `"beta": true` in its entry, and the setup firmware stamps it **BETA** on the
 dial (the configuration page's list says "beta" too); the second chip's sits under a key of
-its own, never in that list. The second chip's firmware is released only
-when it changed, in two steps with a bench between them:
+its own, never in that list. A firmware that is no longer made moves to
+`RETIRED` there: in no list, and not released again, while its files stay on
+the branch as last published, for the knobs that still run it. The second
+chip's firmware is released only when it changed, in two steps with a bench
+between them:
 `RADIO=companion tools/release.sh 1.2.3` builds and stages it and says what
 the bench must show; `BENCH_LOG=<the knob's log> RADIO=companion
 tools/release.sh 1.2.3 --push` publishes it once that log has it kept on a
@@ -1312,7 +1263,14 @@ against it — the MIC profile note the page keeps among it, never a word of it
 to the radio; `flex_web` (`ctest -L mock`) that note's endpoint behind the
 page's login, and its section of the page in Chromium; `make -C tools/lvhost
 slab-check` the face's slab, its taps and holds, with the glass losing the
-finger.
+finger. `tools/mock_icom.py` is an Icom on the LAN — its login, CI-V and audio
+both ways, an IC-7300MK2's at 48 kHz in packets of 682 and 278 samples — that
+loses packets, answers late or stays on the air when told to, and transmits
+nothing (`--help` lists its flags): the `icom_client` test (`ctest -L mock`)
+runs the icom firmware's client (`components/icom_client`) against it, over by
+over — what goes out for a key and an unkey, every sample of the microphone,
+a key refused, late or lost, a link lost during an over, another radio chosen
+meanwhile — and that the knob never keys by itself.
 
 The companion firmware for the second chip is its own project (target
 `esp32`), reached over the USB-C the other way round. A knob's second chip
@@ -1406,7 +1364,11 @@ The knob keys a transmitter. Two things are worth knowing:
   a station's transmission when it leaves. As the dial for another station it
   is not — that station is still there — so try it before relying on it: key
   from the knob, pull its power, and see what the radio does. The radio's
-  transmit time-out is the backstop.
+  transmit time-out is the backstop. On the Icom firmware, a radio left on the
+  air when the network went is unkeyed as soon as the knob finds it again,
+  even if the knob restarted in between; a knob whose power was pulled has
+  forgotten it: see
+  [If the link goes during an over](docs/icom.md#if-the-link-goes-during-an-over).
 
 ## Hardware
 

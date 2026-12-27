@@ -79,10 +79,20 @@ uint8_t net_prov_tx_mic(void) { return s_tx_mic; }
 void net_prov_save_tx_mic(uint8_t src) { if (src <= 1) s_tx_mic = src; }
 static uint8_t s_sat_track;
 uint8_t net_prov_sat_track(void) { return s_sat_track; }
-void net_prov_save_sat_track(uint8_t track) { if (track <= 2) s_sat_track = track; }
+/* Each call said (@SATTRK, @CHSTEP below), for a test of the firmwares whose
+ * API must not reach them (cfg_web.py). */
+void net_prov_save_sat_track(uint8_t track)
+{
+    shim_say("@SATTRK %u", (unsigned)track);
+    if (track <= 2) s_sat_track = track;
+}
 static int32_t s_chan_step;
 int32_t net_prov_chan_step(void) { return s_chan_step; }
-void net_prov_save_chan_step(int32_t hz) { if (hz == 0 || tune_chan_valid(hz)) s_chan_step = hz; }
+void net_prov_save_chan_step(int32_t hz)
+{
+    shim_say("@CHSTEP %ld", (long)hz);
+    if (hz == 0 || tune_chan_valid(hz)) s_chan_step = hz;
+}
 static bool s_lock_ptt;
 bool net_prov_lock_ptt(void) { return s_lock_ptt; }
 void net_prov_save_lock_ptt(bool keys) { s_lock_ptt = keys; }
@@ -121,13 +131,8 @@ bool net_prov_take_once(const char *key) { (void)key; return false; }
 
 /* ------------------------------------------------- OTA: none here */
 
-#if VFO_RADIO_WEBSDR
-const char *ota_radio(void) { return "websdr"; }
-#elif VFO_RADIO_MULTIFLEX
-const char *ota_radio(void) { return "multiflex"; }
-#else
-const char *ota_radio(void) { return "owrx"; }
-#endif
+/* As on the knob, the channel is the suffix of the project name. */
+const char *ota_radio(void) { return esp_app_get_description()->project_name + strlen("vfo-knob-"); }
 const char *ota_root_url(void) { return ""; }
 const char *ota_base_url(void) { return ""; }
 bool ota_busy(void) { return false; }
@@ -237,7 +242,17 @@ void audio_out_set_jack_level(uint8_t db) { (void)db; }
 
 const esp_app_desc_t *esp_app_get_description(void)
 {
-#if VFO_RADIO_WEBSDR
+#if VFO_RADIO_OPENX6X00 && VFO_BT_RADIO
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-openx6bt",
+#elif VFO_RADIO_OPENX6X00
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-openx6x00",
+#elif VFO_RADIO_ICOM && VFO_BT_RADIO
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-icombt",
+#elif VFO_RADIO_ICOM
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-icom",
+#elif VFO_RADIO_SVXCONNECT
+    static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-svxconnect",
+#elif VFO_RADIO_WEBSDR
     static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-websdr",
 #elif VFO_RADIO_MULTIFLEX
     static const esp_app_desc_t d = { .version = "1.20.0-host", .project_name = "vfo-knob-multiflex",
