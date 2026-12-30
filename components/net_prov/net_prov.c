@@ -1073,6 +1073,61 @@ void net_prov_hold_station(bool hold)
     if (!hold && !s_connected && s_join != NET_JOIN_TRYING) esp_wifi_connect();
 }
 
+#if VFO_RADIO_THETISSDR
+#include "spectrum_cfg.h"
+static portMUX_TYPE spectrum_lock = portMUX_INITIALIZER_UNLOCKED;
+static spectrum_cfg_t spectrum_current = { .v = { SP_CLASSIC, 0, 30, 0, 0, -135, -45, 1, 1 } };
+static uint32_t spectrum_revision = 1;
+static SemaphoreHandle_t spectrum_writer;
+
+static void spectrum_load(void)
+{
+    spectrum_writer = xSemaphoreCreateMutex();
+    for (int i = SP_BANDS; i < SP_COUNT; ++i) spectrum_current.v[i] = -2;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return;
+    spectrum_cfg_t stored;
+    size_t n = sizeof stored;
+    if (nvs_get_blob(h, "thspec1", &stored, &n) == ESP_OK &&
+        n == sizeof stored && spectrum_valid(&stored)) spectrum_current = stored;
+    nvs_close(h);
+}
+
+uint32_t spectrum_read(spectrum_cfg_t *out)
+{
+    portENTER_CRITICAL(&spectrum_lock);
+    *out = spectrum_current;
+    uint32_t rev = spectrum_revision;
+    portEXIT_CRITICAL(&spectrum_lock);
+    return rev;
+}
+
+// Serialize flash writes without blocking the radio's read path. Reject stale editors.
+bool spectrum_save(const spectrum_cfg_t *cfg, uint32_t expected)
+{
+    if (!spectrum_writer || !spectrum_valid(cfg) ||
+        xSemaphoreTake(spectrum_writer, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    spectrum_cfg_t old;
+    bool ok = spectrum_read(&old) == expected;
+    if (ok && memcmp(cfg, &old, sizeof old)) {
+        nvs_handle_t h;
+        ok = nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK;
+        if (ok) {
+            ok = nvs_set_blob(h, "thspec1", cfg, sizeof *cfg) == ESP_OK && nvs_commit(h) == ESP_OK;
+            nvs_close(h);
+        }
+        if (ok) {
+            portENTER_CRITICAL(&spectrum_lock);
+            spectrum_current = *cfg;
+            ++spectrum_revision;
+            portEXIT_CRITICAL(&spectrum_lock);
+        }
+    }
+    xSemaphoreGive(spectrum_writer);
+    return ok;
+}
+#endif
+
 esp_err_t net_prov_init(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -1081,6 +1136,9 @@ esp_err_t net_prov_init(void)
         err = nvs_flash_init();
     }
     ESP_RETURN_ON_ERROR(err, TAG, "nvs");
+#if VFO_RADIO_THETISSDR
+    spectrum_load();
+#endif
     s_wmx = xSemaphoreCreateMutex();
     load_nvs();
 

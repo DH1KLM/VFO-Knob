@@ -1073,6 +1073,7 @@ _Static_assert((int)UI_MEM_OFF == (int)RADIO_MEM_OFF &&
 /* ...and the DSP's bits. */
 _Static_assert((int)UI_DSP_NB == (int)RADIO_DSP_NB && (int)UI_DSP_NR == (int)RADIO_DSP_NR &&
                (int)UI_DSP_ANF == (int)RADIO_DSP_ANF && (int)UI_DSP_APF == (int)RADIO_DSP_APF &&
+               (int)UI_DSP_NR2 == (int)RADIO_DSP_NR2 && (int)UI_DSP_NR3 == (int)RADIO_DSP_NR3 &&
                (int)UI_DSP_WNB == (int)RADIO_DSP_WNB, "ui_state_t.dsp_* carry RADIO_DSP_*");
 
 /* The client's question, when it has one (radio_get_choice: the multiflex

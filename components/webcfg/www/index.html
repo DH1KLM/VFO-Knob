@@ -104,6 +104,26 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
 
 <section id="radiosec">
   <h2 id="rtitle">Radio</h2>
+  <details id="spPanel" hidden style="margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px">
+    <summary style="cursor:pointer;color:var(--accent)">Spektrum &amp; Wasserfall</summary>
+    <div id="spFields" hidden>
+      <label for="spView">Ansicht</label><select id="spView"><option>Klassisch</option><option>Kombiniert</option><option>Panorama</option></select>
+      <label for="spBand">Breite einstellen für</label><select id="spBand"></select>
+      <label for="spWidth">Ausschnitt um VFO A</label><select id="spWidth"></select>
+      <div id="spCustom" hidden><label for="spKHz">kHz je Seite (1 bis 10 000)</label><input id="spKHz" type="number" step="1" min="1" max="10000"></div>
+      <div id="spHint" class="note"></div>
+      <p class="note" id="spOverrides"></p>
+      <label for="spFps">Bilder pro Sekunde</label><select id="spFps"><option>10</option><option>15</option><option>20</option><option>25</option><option>30</option></select>
+      <label for="spSpeed">Wasserfallgeschwindigkeit</label><select id="spSpeed"><option>Jedes Bild</option><option>Jedes zweite Bild</option><option>Jedes vierte Bild</option><option>Jedes achte Bild</option></select>
+      <label for="spPalette">Farbpalette</label><select id="spPalette"><option>Blau – Gelb – Rot</option><option>Glut</option><option>Ozean</option><option>Graustufen</option></select>
+      <div style="display:flex;gap:12px"><label>Minimum (dBm)<input type="number" id="spLow" min="-200" max="195"></label><label>Maximum (dBm)<input type="number" id="spHigh" min="-195" max="200"></label></div>
+      <label class="chk"><input type="checkbox" id="spMark">VFO markieren</label>
+      <label class="chk"><input type="checkbox" id="spFilter">Filterbereich zeigen</label>
+      <button id="spSave" type="button">Spektrum speichern</button>
+    </div>
+    <button id="spReload" class="ghost" type="button">Neu laden</button>
+    <div id="spMsg" class="note" role="status"></div>
+  </details>
   <div id="rlist"></div>
   <div id="obsec" hidden>
     <div id="obrows"></div>
@@ -1308,6 +1328,93 @@ async function tzLoad(cur){
   sel.value=pick; $('tznote').hidden = pick===cur;
 }
 
+function spectrumSetup(){
+  const panel=$('spPanel');
+  if(!panel.hidden)return;
+  panel.hidden=false;
+  let rev=0, values=[], bands=[], dirty=false, busy=false;
+  const presets=[0,-1,5,10,25,50,75,100];
+  const msg=s=>$('spMsg').textContent=s;
+  const widthKey=()=>+$('spBand').value;
+  const name=n=>n===-2?'Standard übernehmen':n===-1?'Maximum':n===0?'Automatisch nach Bandplan':'±'+n+' kHz';
+  function hint(){
+    const n=values[widthKey()]===-2?values[1]:values[widthKey()];
+    $('spHint').textContent=n>0?name(n)+' · '+2*n+' kHz gesamt, begrenzt auf den Empfangsbereich.':name(n);
+    $('spOverrides').textContent='Bandprofile · '+(bands.flatMap((b,i)=>values[i+9]===-2?[]:[b+': '+name(values[i+9])]).join(' · ')||'Alle nutzen den Standard');
+  }
+  function showWidth(){
+    const k=widthKey(), v=values[k], sel=$('spWidth');
+    sel.replaceChildren();
+    for(const n of (k===1?presets:[-2,...presets]))sel.add(new Option(name(n),String(n)));
+    sel.add(new Option('Benutzerdefiniert','custom'));
+    sel.value=v>0&&!presets.includes(v)?'custom':String(v);
+    $('spCustom').hidden=sel.value!=='custom';
+    $('spKHz').value=v>0?v:50;
+    hint();
+  }
+  function render(d){
+    const old=widthKey();
+    rev=d.rev; values=d.values; bands=d.bands;
+    $('spFields').hidden=false;
+    const sel=$('spBand');
+    sel.replaceChildren(new Option('Standard für alle Bänder','1'));
+    bands.forEach((b,i)=>sel.add(new Option(b,String(i+9))));
+    sel.value=String(old||1);
+    $('spView').selectedIndex=values[0]; $('spFps').value=values[2];
+    $('spSpeed').selectedIndex=values[3]; $('spPalette').selectedIndex=values[4];
+    $('spLow').value=values[5]; $('spHigh').value=values[6];
+    $('spMark').checked=!!values[7]; $('spFilter').checked=!!values[8];
+    showWidth(); dirty=false;
+  }
+  async function sync(action){
+    if(busy)return;
+    const save=action==='save';
+    if(save){
+      values[0]=$('spView').selectedIndex; values[2]=+$('spFps').value;
+      values[3]=$('spSpeed').selectedIndex;values[4]=$('spPalette').selectedIndex;
+      values[5]=$('spLow').valueAsNumber;values[6]=$('spHigh').valueAsNumber;
+      values[7]=+$('spMark').checked;values[8]=+$('spFilter').checked;
+      if(!values.every(Number.isInteger)||values[5]<-200||values[6]>200||values[6]-values[5]<5)
+        return msg('Ganze dBm-Werte von −200 bis 200 mit mindestens 5 dB Abstand eingeben.');
+      if(!$('spCustom').hidden && !$('spKHz').reportValidity())return;
+    }
+    busy=true;
+    if(action!=='poll')$('spFields').inert=true;
+    try{
+      const opt=save?{method:'POST',headers:{'X-Knob-Spectrum':'1'},body:[rev,...values].join(',')}:{cache:'no-store'};
+      const r=await fetch('/api/spectrum',opt);
+      if(r.status===409)return msg('Konflikt oder Speicherfehler. Neu laden und erneut prüfen.');
+      if(!r.ok)throw Error();
+      const d=await r.json();
+      if(action==='poll'&&rev===d.rev)return;
+      if(action==='poll'&&dirty)return msg('Am Knob geändert. Neu laden verwirft den lokalen Entwurf.');
+      render(d);msg(save?'Im Knob gespeichert.':'');
+    }catch(e){msg('Spektrum-Einstellungen nicht erreichbar. Bitte neu laden.')}
+    finally{busy=false;$('spFields').inert=false}
+  }
+  $('spFields').oninput=e=>{
+    if(e.target.id==='spBand')return;
+    dirty=true;msg('Ungespeicherte Änderungen');
+    if(e.target.id==='spKHz'){
+      if(e.target.validity.valid && e.target.value)values[widthKey()]=e.target.valueAsNumber;
+      hint();
+    }
+  };
+  $('spKHz').required=true;
+  $('spBand').onchange=showWidth;
+  $('spWidth').onchange=e=>{
+    const custom=e.target.value==='custom';
+    $('spCustom').hidden=!custom;
+    if(custom&&!$('spKHz').validity.valid)$('spKHz').value=50;
+    values[widthKey()]=custom?+$('spKHz').value:+e.target.value;
+    hint();
+  };
+  $('spSave').onclick=()=>sync('save');
+  $('spReload').onclick=()=>sync('load');
+  panel.ontoggle=()=>{if(panel.open)sync('poll')};
+  setInterval(()=>{if(panel.open&&!document.hidden)sync('poll')},2500);
+}
+
 async function load(){
   const c=await (await fetch('/api/config')).json();
   if(c.pwforce){ pwFirst(c); return; }
@@ -1333,6 +1440,7 @@ async function load(){
   const uber = c.radio === 'ubersdr';     /* a web receiver: an address, and a password maybe */
   const ox = c.radio === 'openx6x00';    /* an X6100 or X6200 on OpenX6X00: TCI, found as x6100.local or x6200.local */
   const th = c.radio === 'thetissdr';
+  if(th)spectrumSetup();
   const js = th || c.radio === 'jupitersdr';   /* Zeus SDR: TCI, on a computer, by its address */
   OBI = c.radio === 'icombt';             /* an IC-705 over Bluetooth: CI-V on its serial port */
   OB = c.radio === 'openx6bt' || OBI;     /* the same X6100 or X6200 over Bluetooth: found, not addressed */

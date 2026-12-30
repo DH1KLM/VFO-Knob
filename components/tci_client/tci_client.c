@@ -164,6 +164,41 @@ static int64_t     s_retry_at_us;      /* 0 = connected or connecting */
 #define AUD_CAP 12288
 static uint8_t    *s_aud;
 static size_t      s_aud_len;
+#if VFO_RADIO_THETISSDR
+#include "tci_pan.h"
+#include <stdatomic.h>
+static atomic_bool pan_enabled;
+static atomic_bool pan_streaming;
+static pan_line_t pan_latest;
+static int64_t pan_dds;
+static bool pan_fresh;
+static uint32_t pan_serial;
+static portMUX_TYPE pan_lock = portMUX_INITIALIZER_UNLOCKED;
+
+void pan_request(bool on)
+{
+    atomic_store(&pan_enabled, on);
+    if (!on) {
+        portENTER_CRITICAL(&pan_lock);
+        pan_fresh = false;
+        portEXIT_CRITICAL(&pan_lock);
+    }
+}
+
+bool pan_read(pan_line_t *line, int64_t *dds)
+{
+    portENTER_CRITICAL(&pan_lock);
+    bool fresh = pan_fresh;
+    if (fresh) {
+        *line = pan_latest;
+        *dds = pan_dds;
+        pan_fresh = false;
+    }
+    portEXIT_CRITICAL(&pan_lock);
+    return fresh;
+}
+#endif
+
 /* Outbound TX_AUDIO frame: 64-byte header + TX_CHRONO_FRAMES int16 samples
  * -- float32 for Zeus SDR, which drops any other. PSRAM, because internal RAM
  * is the contended resource here. */
@@ -520,6 +555,16 @@ static void apply_fact(const tci_fact_t *f)
 #endif
         break;
 
+#if VFO_RADIO_THETISSDR
+    case TCI_RX_NR_ENABLE_EX: {
+        const uint8_t modes = RADIO_DSP_NR | RADIO_DSP_NR2 | RADIO_DSP_NR3;
+        static const uint8_t selected[] = { 0, RADIO_DSP_NR, RADIO_DSP_NR2, RADIO_DSP_NR3 };
+        if (f->trx < 0 || f->trx >= DSP_TRX || f->i0 < 0 || f->i0 > 3) break;
+        S.dsp_has[f->trx] |= modes;
+        S.dsp_on[f->trx] = (S.dsp_on[f->trx] & ~modes) | selected[f->i0];
+        break;
+    }
+#endif
     case TCI_RX_NB_ENABLE:
     case TCI_RX_NR_ENABLE:
     case TCI_RX_ANF_ENABLE:
@@ -528,6 +573,13 @@ static void apply_fact(const tci_fact_t *f)
                           f->kind == TCI_RX_NR_ENABLE ? RADIO_DSP_NR :
                           f->kind == TCI_RX_ANF_ENABLE ? RADIO_DSP_ANF : RADIO_DSP_APF;
         if (f->trx < 0 || f->trx >= DSP_TRX) break;
+#if VFO_RADIO_THETISSDR
+        // Thetis sends the boolean first, followed by the precise mode.
+        if (b == RADIO_DSP_NR && (S.dsp_has[f->trx] & RADIO_DSP_NR3)) {
+            if (!f->b0) S.dsp_on[f->trx] &= ~(RADIO_DSP_NR | RADIO_DSP_NR2 | RADIO_DSP_NR3);
+            break;
+        }
+#endif
         S.dsp_has[f->trx] |= b;
         if (f->b0) S.dsp_on[f->trx] |= b;
         else       S.dsp_on[f->trx] &= (uint8_t)~b;
@@ -657,6 +709,13 @@ static void consume(const char *data, size_t len)
         /* Split on ';' regardless of framing. The server sends one command per
          * frame today, but relying on that is exactly what a proxy breaks. */
         if (tci_parse(s_rx + start, i - start, &f)) {
+#if VFO_RADIO_THETISSDR
+            if (f.kind == TCI_DDS && f.trx == 0) {
+                portENTER_CRITICAL(&pan_lock);
+                pan_dds = f.hz > 0 && f.hz <= UINT32_MAX ? f.hz : 0;
+                portEXIT_CRITICAL(&pan_lock);
+            }
+#endif
             if (f.kind == TCI_UNKNOWN) {
                 /* Name it. "zero unparsed commands over a full session" is an
                  * M15 acceptance criterion, and a bare counter cannot tell you
@@ -822,6 +881,13 @@ static void send_tx_audio(const tci_audio_hdr_t *chrono)
 /* The link is gone, however we found out. Runs on the WebSocket task. */
 static void link_lost(void)
 {
+#if VFO_RADIO_THETISSDR
+    pan_streaming = false;
+    portENTER_CRITICAL(&pan_lock);
+    pan_dds = 0;
+    pan_fresh = false;
+    portEXIT_CRITICAL(&pan_lock);
+#endif
     /* If the link keeps dying within a moment of asking for audio, then
      * audio is what is killing it -- give up on audio rather than
      * reconnect forever. A knob that tunes without RX audio is useful; one
@@ -949,6 +1015,18 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
                 break;
             }
             if (e->payload_offset + e->data_len >= (size_t)e->payload_len) {
+#if VFO_RADIO_THETISSDR
+                if (s_aud_len >= 2 && !memcmp(s_aud, "TD", 2)) {
+                    portENTER_CRITICAL(&pan_lock);
+                    if (atomic_load(&pan_enabled) && pan_decode(&pan_latest, s_aud, s_aud_len)) {
+                        ++pan_serial;
+                        pan_fresh = true;
+                    }
+                    portEXIT_CRITICAL(&pan_lock);
+                    s_aud_len = 0;
+                    break;
+                }
+#endif
                 const tci_audio_hdr_t *h = (const tci_audio_hdr_t *)s_aud;
                 if (s_aud_len >= sizeof *h) {
                     if (h->type == TCI_AUDIO_TYPE_RX)      audio_out_feed(s_aud, s_aud_len);
@@ -1039,6 +1117,68 @@ static void send_cmd(const char *fmt, ...)
     ws_send_text(s_ws, buf, n, pdMS_TO_TICKS(200));
     S.sends++;
 }
+
+#if VFO_RADIO_THETISSDR
+#include "spectrum_cfg.h"
+static spectrum_cfg_t pan_active;
+
+// Only the transmit task changes this state. Read the actual unzoomed TD
+// width on every new subscription, never assume a particular sample rate.
+static uint32_t pan_full, pan_target, pan_changed, pan_seen;
+static int32_t pan_target_left;
+static bool pan_retry, pan_keep_full;
+
+static void pan_auto(uint32_t now)
+{
+    portENTER_CRITICAL(&pan_lock);
+    uint32_t serial = pan_serial;
+    uint32_t span = pan_latest.span;
+    int64_t dds = pan_dds;
+    portEXIT_CRITICAL(&pan_lock);
+    if (serial == pan_seen || !span || !dds || now - pan_changed < 150) return;
+    pan_seen = serial;
+    taskENTER_CRITICAL(&S_LOCK);
+    int64_t vfo = S.tune.f_display;
+    taskEXIT_CRITICAL(&S_LOCK);
+    if (vfo <= 0) return;
+
+    if (!pan_target) {
+        pan_full = span;
+    } else {
+        // A sample-rate change also scales a zoomed frame. Re-measure
+        // full width once. Do not endlessly retry on older servers.
+        int64_t error = (int64_t)span - pan_target;
+        if (error > 8 || error < -8) {
+            if (now - pan_changed < 600) return;
+            pan_keep_full = pan_retry;
+            pan_retry = true;
+            pan_target = 0;
+            pan_changed = now;
+            send_cmd("display_zoom:0,0,%lld;", (long long)dds);
+            return;
+        }
+        pan_retry = false;
+    }
+    if (pan_keep_full) return;
+    pan_view_t view = pan_view(vfo, dds, pan_full, spectrum_span(&pan_active, vfo));
+    bool zoom = view.width != (pan_target ? pan_target : pan_full);
+    int64_t delta = (int64_t)view.left - pan_target_left;
+    int32_t pixel = (int32_t)(view.width / PAN_WIDTH);
+    if (!zoom && (!pan_target || !delta || (delta > -pixel && delta < pixel))) return;
+    if (zoom) {
+        send_cmd("display_zoom:0,%.9f,%lld;", pan_zoom(pan_full, view.width), (long long)dds);
+    }
+    if (view.width < pan_full) {
+        double pos = ((double)view.left + pan_full / 2) / (pan_full - view.width);
+        send_cmd("display_pan:0,%.9f;", pos);
+        pan_target = view.width;
+        pan_target_left = view.left;
+    } else {
+        pan_target = 0;
+    }
+    pan_changed = now;
+}
+#endif
 
 static void tx_task(void *arg)
 {
@@ -1148,9 +1288,45 @@ static void tx_task(void *arg)
         /* Ask for the finer sensor stream once the link settles. Sent from
          * here rather than from the receive handler, which runs on the
          * WebSocket task and must not re-enter the transport. */
+#if VFO_RADIO_THETISSDR
+        bool want_pan = atomic_load(&pan_enabled) && !S.audio_suspend && !S.tx;
+        if (want_pan != pan_streaming) {
+            pan_streaming = want_pan;
+            if (want_pan) {
+                pan_full = pan_target = 0;
+                pan_changed = t;
+                pan_keep_full = pan_retry = false;
+                portENTER_CRITICAL(&pan_lock);
+                pan_seen = pan_serial;
+                portEXIT_CRITICAL(&pan_lock);
+                spectrum_read(&pan_active);
+                send_cmd("display_start:0,%d,%d,8192,2,0,3,120,false,%d,%d;", PAN_WIDTH,
+                         pan_active.v[SP_FPS], pan_active.v[SP_MIN], pan_active.v[SP_MAX]);
+                send_cmd("display_delta_mode:0,false;");
+                send_cmd("display_quant_bits:0,8;");
+            } else {
+                send_cmd("display_stop:0;");
+            }
+        } else if (want_pan) {
+            spectrum_cfg_t next_cfg;
+            spectrum_read(&next_cfg);
+            if (next_cfg.v[SP_FPS] != pan_active.v[SP_FPS])
+                send_cmd("display_framerate:0,%d;", next_cfg.v[SP_FPS]);
+            if (next_cfg.v[SP_MIN] != pan_active.v[SP_MIN] || next_cfg.v[SP_MAX] != pan_active.v[SP_MAX])
+                send_cmd("display_dbm_range:0,%d,%d;", next_cfg.v[SP_MIN], next_cfg.v[SP_MAX]);
+            pan_active = next_cfg;
+            pan_auto(t);
+        }
+#endif
         if (S.need_sensors_enable) {
             S.need_sensors_enable = false;
+#if VFO_RADIO_THETISSDR
+            // Match the 20 Hz UI update instead of the server's 200 ms default.
+            send_cmd("rx_sensors_enable:true,50;");
+            send_cmd("rx_nr_enable:%u;", (unsigned)S.my_trx);
+#else
             send_cmd("rx_sensors_enable:true;");
+#endif
             /* Opt-in, like the RX sensors. Without it there is no mic level
              * and no SWR, which are exactly what you want to see while the
              * transmitter is running. */
@@ -1390,6 +1566,14 @@ void radio_set_squelch(uint8_t pct)  { (void)pct; }
  * blanker has none. The server answers with the state it took. */
 void radio_set_dsp(uint8_t which, bool on)
 {
+#if VFO_RADIO_THETISSDR
+    if (which == RADIO_DSP_NR2 || which == RADIO_DSP_NR3) {
+        if (on) send_cmd("rx_nr_enable_ex:%u,true,%d;", (unsigned)S.my_trx,
+                         which == RADIO_DSP_NR3 ? 3 : 2);
+        else send_cmd("rx_nr_enable:%u,false;", (unsigned)S.my_trx);
+        return;
+    }
+#endif
     const char *n = which == RADIO_DSP_NB  ? "nb"  : which == RADIO_DSP_NR  ? "nr" :
                     which == RADIO_DSP_ANF ? "anf" : which == RADIO_DSP_APF ? "apf" : NULL;
     if (n) send_cmd("rx_%s_enable:%u,%s;", n, (unsigned)S.my_trx, on ? "true" : "false");

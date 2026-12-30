@@ -20,6 +20,15 @@ static const struct { const char *name; tci_kind_t kind; } NAMES[] = {
     { "split_enable",        TCI_SPLIT_ENABLE        },
     { "lock",                TCI_LOCK                },
 #if VFO_RADIO_THETISSDR
+    { "display_framerate", TCI_IGNORED },
+    { "display_dbm_range", TCI_IGNORED },
+    { "display_zoom", TCI_IGNORED },
+    { "display_pan", TCI_IGNORED },
+    { "display_start", TCI_IGNORED },
+    { "display_stop", TCI_IGNORED },
+    { "display_delta_mode", TCI_IGNORED },
+    { "display_quant_bits", TCI_IGNORED },
+    { "rx_nr_enable_ex", TCI_RX_NR_ENABLE_EX },
     { "vfo_tx", TCI_VFO_TX },
     { "vfo_lock", TCI_VFO_LOCK },
     { "rx_sensors", TCI_RX_SMETER },
@@ -247,6 +256,17 @@ bool tci_parse(const char *line, size_t len, tci_fact_t *out)
         out->channel = (int32_t)arg_i64(argv, argc, 1, -1);
         if (argc != 3 || !arg_bool(argv[2], &out->b0)) out->kind = TCI_UNKNOWN;
         break;
+    case TCI_RX_NR_ENABLE_EX:
+        if (argc != 3 || !arg_bool(argv[1], &out->b0) ||
+            strlen(argv[0]) != 1 || argv[0][0] < '0' || argv[0][0] > '1' ||
+            strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3' ||
+            (out->b0 && argv[2][0] == '0')) {
+            out->kind = TCI_UNKNOWN;
+            break;
+        }
+        out->trx = argv[0][0] - '0';
+        out->i0 = out->b0 ? argv[2][0] - '0' : 0;
+        break;
     case TCI_VFO_TX:
 #endif
     case TCI_TRX:
@@ -401,6 +421,7 @@ const char *tci_kind_name(tci_kind_t k)
     case TCI_LOCK:                return "lock";
 #if VFO_RADIO_THETISSDR
     case TCI_TX_FREQUENCY_EX: return "tx_frequency_ex";
+    case TCI_RX_NR_ENABLE_EX: return "rx_nr_enable_ex";
     case TCI_VFO_TX: return "vfo_tx";
     case TCI_VFO_LOCK: return "vfo_lock";
 #endif
