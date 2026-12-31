@@ -455,6 +455,17 @@ def screen_and_jack(k, b):
     check(c.get("jack") == 6 and c.get("bright") == 10,
           f"+7 dB not a step, so the jack stays; 3 % up to the least, 10 ({c.get('jack')!r}, {c.get('bright')!r})")
     check(c.get("turn") == 1, f"2 neither way up, so it stays at the bottom ({c.get('turn')!r})")
+    check(c.get("trim") == 0, "glass trim starts at zero")
+    b.js("$('level').click()")
+    check(b.until("$('levelmsg').textContent.includes('tap the screen to save')", 5, "the level"),
+          "Level the screen opens the tool on the knob")
+    for angle, expected in (("+3", 3), ("+11", 3), ("-3", -3), ("-11", -3), ("253", -3), ("2.5", -3),
+                            ("+10", 10), ("-10", -10)):
+        st, _ = k.api("/api/config", {"trim": angle})
+        _, c = k.api("/api/config")
+        check(st == 200 and c.get("trim") == expected and c.get("turn") == 1,
+              f"trim {angle} leaves {expected} degrees with the cable at the bottom")
+    k.api("/api/config", {"trim": "0"})
     k.api("/api/config", {"jack": "0", "bright": "80", "turn": "0"})
 
 

@@ -415,10 +415,6 @@ enum { CABLE_UNKNOWN = 0, CABLE_COMPUTER, CABLE_NONE };
 static atomic_int s_cable;
 #endif
 
-/* A turn that wakes the dial is spent on that for this long: long enough
- * for a brisk turn to end, short enough not to be felt as lag. */
-#define WAKE_TURN_MS 400
-
 static void encoder_task(void *arg)
 {
     (void)arg;
@@ -431,7 +427,6 @@ static void encoder_task(void *arg)
     int64_t  run_counts   = 0;
     bool     moving       = false;
     float    v_peak       = 0.0f;
-    uint32_t woke_ms      = 0;          /* a turn woke the dial: when; 0 none */
 
     ESP_LOGI(TAG, "--- knob ready (tuning is silent by design) ---");
 
@@ -463,18 +458,8 @@ static void encoder_task(void *arg)
             continue;
         }
 
-        /* A turn that brings the dial back from a screensaver or a dark
-         * screen is spent on that, and on the rest of that turn: nothing is
-         * tuned behind a screen nobody can see. ui_wake notes the use. */
-        if (ui_wake()) woke_ms = now_ms;
-        ui_note_user();                 /* someone is listening: see radio_user_activity */
-        if (woke_ms && now_ms - woke_ms < WAKE_TURN_MS) { residue = 0; continue; }
-        woke_ms = 0;
-#if VFO_RADIO_CLOCK
-        /* An alarm ringing: a turn snoozes it, locked or not (ui.c spends
-         * the rest of that turn on nothing). */
-        if (ui_alarm_ringing()) { residue = 0; ui_clock_turn(delta); continue; }
-#endif
+        /* Waking, snoozing and levelling take a turn before the dial. */
+        if (ui_consume_turn(delta)) { residue = 0; continue; }
         /* Turning the knob answers a question on the dial: "update?" no, and
          * the knob tunes on; "firmware?" yes, and the turn is spent on it. */
         if (ui_ask_knob_moved()) continue;
@@ -2993,7 +2978,8 @@ static bool check_now(ota_status_t *o, int ms)
 
 static bool ask_update(const ota_status_t *o)
 {
-    if (!ui_ask_update(o->available, o->running, false)) return false;   /* no dial */
+    if (!ui_ask_update(o->available, o->running, false)) return false;   /* retry when idle */
+    s_ota_seen = o->checks;
     /* The dial answers no by itself after ten seconds; this bound only
      * matters if there is no dial to ask on. */
     for (int i = 0; i < 120; i++) {
@@ -3104,8 +3090,8 @@ static void boot_update_check(void)
     if (accepted) ui_updating_show();
     ota_status_t o;
     const bool done = check_now(&o, accepted ? 60000 : 6000);
-    if (done) s_ota_seen = o.checks;                /* dealt with here */
     const bool avail = done && o.newer && o.phase == OTA_IDLE;
+    if (done && (accepted || !avail)) s_ota_seen = o.checks;
     if (accepted) {
         if (avail) {
             install_update();
@@ -4161,8 +4147,8 @@ RADIO_ONLY_FN static void net_task(void *arg)
                 if (!(o.newer && o.phase == OTA_IDLE)) {
                     s_ota_seen = o.checks;          /* nothing to ask */
                 } else if (idle && !ui_edit_active()) {
-                    s_ota_seen = o.checks;
                     asking = ui_ask_update(o.available, o.running, true);
+                    if (asking) s_ota_seen = o.checks;
                 }
             }
             if (asking) {

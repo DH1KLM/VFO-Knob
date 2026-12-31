@@ -452,10 +452,9 @@ void ui_set_netinfo(const char *text);
 void ui_note_activity(void);
 void ui_screen_set(const net_screen_t *s);
 void ui_dim_tick(bool transmitting);
-/* From the knob's task, before it acts on a turn: true when the screensaver
- * showed or the screen was dark. The dial is then brought back and the turn
- * is spent on that alone, as the first touch is (touch_read). */
-bool ui_wake(void);
+/* From the knob task, before tuning or editing. True if the turn was
+ * spent on waking the display, snoozing an alarm or levelling the glass. */
+bool ui_consume_turn(int32_t detents);
 /* The time zone, the 12/24 hours or the clock's face changed (the page's):
  * the clocks drawn again. From any task. */
 void ui_clock_changed(void);
@@ -466,6 +465,9 @@ void ui_set_brightness(uint8_t percent);
  * and its touch with it, the other way up from the way it comes. Before
  * ui_init, kept for it; after, turned at once. */
 void ui_set_turned(bool turned);
+/* Alignment is set on the glass, one degree per detent. */
+bool ui_level_open(void);
+void ui_trim_changed(void);
 
 /* The EpiBeam firmware's compass (VFO_RADIO=epibeam; components/vfo_core
  * beam.h). The array's directions, 4 or 8, and the one the beam is on:

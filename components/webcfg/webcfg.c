@@ -363,7 +363,7 @@ static esp_err_t config_get(httpd_req_t *r)
     int n = snprintf(buf, sizeof buf,
              "{\"host\":\"%s\",\"port\":%u,\"ssid\":\"%s\","
              "\"vol\":%u,\"mic\":%u,\"mich\":%u,"
-             "\"jack\":%u,\"txmic\":%u,%s%s\"lockptt\":%u,\"bright\":%u,\"turn\":%u,\"beamn\":%u,"
+             "\"jack\":%u,\"txmic\":%u,%s%s\"lockptt\":%u,\"bright\":%u,\"turn\":%u,\"trim\":%d,\"beamn\":%u,"
              "\"user\":\"%s\",\"defaultpw\":%s,\"pwforce\":%s,\"otah\":%u,"
              "\"ss\":%u,\"ssa\":%u,\"ssd\":%u,\"ssb\":%u,\"tz\":\"%s\",\"h24\":%s,"
              "\"ckface\":%u,\"cksec\":%s,"
@@ -376,7 +376,7 @@ static esp_err_t config_get(httpd_req_t *r)
              (unsigned)net_prov_jack_db(), (unsigned)net_prov_tx_mic(), sattrk,
              chstep, (unsigned)net_prov_lock_ptt(),
              (unsigned)net_prov_brightness(),
-             (unsigned)net_prov_turned(), (unsigned)net_prov_beam_dirs(),
+             (unsigned)net_prov_turned(), (int)net_prov_trim(), (unsigned)net_prov_beam_dirs(),
              user,
              net_prov_web_is_default() ? "true" : "false",
              pw_forced(r) ? "true" : "false",
@@ -499,6 +499,13 @@ static esp_err_t config_post(httpd_req_t *r)
         return httpd_resp_sendstr(r, "ok");
     }
 
+    /* Open the tool without saving any of the form's other fields. */
+    if (!strcmp(body, "do=level")) {
+        if (ui_level_open()) return httpd_resp_sendstr(r, "ok");
+        httpd_resp_set_status(r, "409 Conflict");
+        return httpd_resp_sendstr(r, "Return to the dial in receive and try again.");
+    }
+
     vfo_cfg_t cfg = *net_prov_cfg();
     field(body, "host", cfg.radio_host, sizeof cfg.radio_host);
     field(body, "ssid", cfg.ssid,     sizeof cfg.ssid);
@@ -563,6 +570,18 @@ static esp_err_t config_post(httpd_req_t *r)
     if (field_num(body, "turn", &v) && (v == 0 || v == 1) && v != net_prov_turned()) {
         net_prov_save_turned(v);
         ui_set_turned(net_prov_turned());
+    }
+    /* The page only opens the level. API clients may set whole degrees.
+     * Check the complete value and its range before narrowing to int8_t. */
+    char trim[5];  /* sign, two digits, and room to detect an extra character */
+    if (field(body, "trim", trim, sizeof trim) && strlen(trim) <= 3) {
+        char *end;
+        long degrees = strtol(trim, &end, 10);
+        if (end != trim && !*end && degrees >= -NET_TRIM_MAX && degrees <= NET_TRIM_MAX &&
+            degrees != net_prov_trim()) {
+            net_prov_save_trim((int8_t)degrees);
+            ui_trim_changed();
+        }
     }
 #if VFO_RADIO_EPIBEAM
     /* EpiBeam's array, 4 directions or 8: the beam left on its heading where

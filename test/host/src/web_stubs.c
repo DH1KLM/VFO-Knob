@@ -102,6 +102,9 @@ void net_prov_save_ptt_hold(bool hold) { s_ptt_hold = hold; }
 static bool s_turned;
 bool net_prov_turned(void) { return s_turned; }
 void net_prov_save_turned(bool turned) { s_turned = turned; }
+static int8_t s_trim;
+int8_t net_prov_trim(void) { return s_trim; }
+void net_prov_save_trim(int8_t degrees) { s_trim = degrees; }
 uint8_t net_prov_beam_dirs(void) { return 4; }
 /* The page's login as a knob keeps it: shipped admin/admin, so the page asks
  * for a password of the owner's own first, as on the WiFi. */
@@ -225,6 +228,8 @@ void ui_screen_set(const net_screen_t *s) { (void)s; }
 void ui_clock_changed(void) {}
 void ui_set_brightness(uint8_t percent) { (void)percent; }
 void ui_set_turned(bool turned) { (void)turned; }
+bool ui_level_open(void) { return true; }
+void ui_trim_changed(void) {}
 void ui_set_levels(uint8_t volume, uint8_t mic) { (void)volume; (void)mic; }
 void ui_updating_show(void) {}
 void ui_updating_hide(void) {}
