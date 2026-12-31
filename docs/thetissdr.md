@@ -61,55 +61,56 @@ colours, signal levels and markers apply across all bands.
 
 The examples below reproduce the **20 kHz** span in the screenshots.
 Choose **±10 kHz** to see 10 kHz on each side of VFO A. The number on
-the display is the **total** span. Menu labels in italics match the German
-text on the device and its configuration page.
+the display is the **total** span.
 
 ### Set a band profile on the knob
 
 1. Switch to **Combined** or **Panorama**. Press and hold the spectrum
    or waterfall until the settings menu opens. While the menu is open,
    turning the dial changes the selection or value instead of tuning VFO A.
-2. The menu opens at *Breite* (width) for the current band. Check the
-   band at the top. To edit another band, turn to *Bandprofil* (band profile),
+2. The menu opens at *Width* for the current band. Check the
+   band at the top. To edit another band, turn to *Band profile*,
    tap, turn to **80m** and tap again. This leaves the receiver tuned
    to its current frequency.
-3. Turn to *Breite*, tap, select **+/-10 kHz** and tap to confirm the value.
-   For a custom span, use *Eigene kHz je Seite* (custom kHz per side).
-4. Turn to *Speichern* (save) and tap to apply all changes. To discard
-   the edits, select *Abbrechen* (cancel). The menu wraps around, so
-   turning back from *Ansicht* (view) reaches *Abbrechen* and then *Speichern*.
+3. Turn to *Width*, tap, select **+/-10 kHz** and tap to confirm the value.
+   For a custom span, use *Custom kHz per side*.
+4. Turn to *Save* and tap to apply all changes. To discard
+   the edits, select *Cancel*. The menu wraps around, so
+   turning back from *View* reaches *Cancel* and then *Save*.
 
-To change the default for all bands, choose *Standard* under *Bandprofil*.
-To remove an individual override, select that band under *Bandprofil* and
-choose *Standard* under *Breite*.
+To change the default for all bands, choose *Default* under *Band profile*.
+To remove an individual override, select that band under *Band profile* and
+choose *Default* under *Width*.
 
 ### Set a band profile in the web interface
 
 1. On the same network, open the [knob configuration page](http://vfo-knob.local/config)
    and sign in. If the name does not resolve, use the knob’s IP address
    followed by `/config`. In Classic, hold the S-meter arc to see the addresses.
-2. Under **ThetisSDR**, expand *Spektrum & Wasserfall* (spectrum and
-   waterfall). Choose a view under *Ansicht*.
-3. Under *Breite einstellen für* (set width for), select **80m**.
-   Under *Ausschnitt um VFO A* (span around VFO A), choose **±10 kHz**.
+2. Under **ThetisSDR**, expand *Spectrum & waterfall*. Choose a view under *View*.
+3. Under *Set width for*, select **80m**.
+   Under *Span around VFO A*, choose **±10 kHz**.
    The page shows the total width. To enter a different value, choose
-   *Benutzerdefiniert* (custom) and enter the kHz per side.
-4. You can edit several bands before saving. Choose *Standard für alle
-   Bänder* to set the default, or select a band and choose *Standard
-   übernehmen* to remove its override. Review the *Bandprofile* summary.
-5. Click *Spektrum speichern* (save spectrum settings). The knob applies
+   *Custom* and enter the kHz per side.
+4. You can edit several bands before saving. Choose *Default for all bands* to set the default, or select a band and choose *Use default* to remove its override. Review the *Band profiles* summary.
+5. Click *Save spectrum*. The knob applies
    the settings without a reboot.
+
+The knob saves the view, band profiles and display options through the shared
+`kvstore` settings service. It uses the microSD card when available and NVS
+when running without a card. The existing `vfo/thspec1` profile is imported
+during normal settings migration. Waterfall history stays in RAM.
 
 Both editors use the same settings. The open web panel checks for changes
 every 2.5 seconds. If the other editor saves first, the knob rejects the
-older draft. In the browser, click *Neu laden* (reload) to discard the draft.
-On the knob, choose *Abbrechen* and reopen the menu. Reapply your edits.
+older draft. In the browser, click *Reload* to discard the draft.
+On the knob, choose *Cancel* and reopen the menu. Reapply your edits.
 
 ### Choose a span
 
 | Width setting | What you see |
 |---|---|
-| Automatic (*Bandauto* on the knob, *Automatisch nach Bandplan* on the web) | The knob uses its band limits. With 353 kHz available, it requests 300 kHz on 80 m and 200 kHz on 40 m. This is the default. |
+| Automatic (*Auto* on the knob, *Automatic by band* on the web) | The knob uses its band limits. With 353 kHz available, it requests 300 kHz on 80 m and 200 kHz on 40 m. This is the default. |
 | Maximum (*Maximum*) | The full spectrum available from RX1. Automatic mode also uses this outside the band table or when the band is wider than the receiver coverage. |
 | Fixed | Choose ±5, ±10, ±25, ±50, ±75 or ±100 kHz. The window follows VFO A. For example, ±50 kHz gives a 100 kHz span. |
 | Custom | Enter a whole number from 1 to 10,000 kHz per side. The same receiver limits apply as for fixed spans. |
@@ -124,12 +125,12 @@ coverage, rounded to the nearest kHz.
 
 | Setting | On the knob | In the web interface | Options and defaults |
 |---|---|---|---|
-| Frame rate | *Bilder/s* | *Bilder pro Sekunde* | Request 10, 15, 20, 25 or **30 fps**. Actual refresh depends on the receiver, connection and knob. |
-| Waterfall speed | *Wasserfall* | *Wasserfallgeschwindigkeit* | Add a row every **1**, 2, 4 or 8 received frames. At 30 fps, 1 / 2 gives 15 rows per second while the trace still updates on every frame. |
-| Palette | *Farben* | *Farbpalette* | **Blue–yellow–red**, fire (*Glut*), ocean (*Ozean*) or greyscale (*Graustufen*). |
+| Frame rate | *Frames/s* | *Frames per second* | Request 10, 15, 20, 25 or **30 fps**. Actual refresh depends on the receiver, connection and knob. |
+| Waterfall speed | *Waterfall* | *Waterfall speed* | Add a row every **1**, 2, 4 or 8 received frames. At 30 fps, 1 / 2 gives 15 rows per second while the trace still updates on every frame. |
+| Palette | *Palette* | *Palette* | **Blue–yellow–red**, fire, ocean or greyscale. |
 | Signal range | *Minimum dBm*, *Maximum dBm* | *Minimum (dBm)*, *Maximum (dBm)* | The default range is **−135 to −45 dBm**. Use whole values from −200 to +200 dBm, at least 5 dB apart. Raise the minimum if the noise floor looks too bright. |
-| VFO marker | *VFO-Linie* | *VFO markieren* | Show or hide the orange tuning line. **On** by default. |
-| Receive filter | *Filter* | *Filterbereich zeigen* | Show or hide passband shading. **On** by default. This does not change the receiver filter. |
+| VFO marker | *VFO line* | *Mark VFO* | Show or hide the orange tuning line. **On** by default. |
+| Receive filter | *Filter* | *Show passband* | Show or hide passband shading. **On** by default. This does not change the receiver filter. |
 
 Changing the band, span or display settings clears the waterfall history.
 

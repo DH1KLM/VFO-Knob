@@ -6854,22 +6854,22 @@ static bool sp_changing;
 enum { M_VIEW, M_PROFILE, M_WIDTH, M_CUSTOM, M_FPS, M_SPEED, M_COLOR,
        M_LOW, M_HIGH, M_MARK, M_PASS, M_SAVE, M_CANCEL, M_COUNT };
 static const int presets[] = { -2, 0, -1, 5, 10, 25, 50, 75, 100 };
-static const char *const view_names[] = { "Klassisch", "Kombiniert", "Panorama" };
-static const char *const color_names[] = { "Blau-Gelb-Rot", "Glut", "Ozean", "Grau" };
+static const char *const view_names[] = { "Classic", "Combined", "Panorama" };
+static const char *const color_names[] = { "Blue-yellow-red", "Fire", "Ocean", "Grey" };
 static int sp_key(void) { return sp_scope ? SP_BANDS + sp_scope - 1 : SP_DEFAULT; }
 static int sp_limit(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : n; }
 
 static void sp_render(void)
 {
-    static const char *const names[] = { "Ansicht", "Bandprofil", "Breite", "Eigene kHz je Seite",
-        "Bilder/s", "Wasserfall", "Farben", "Minimum dBm", "Maximum dBm",
-        "VFO-Linie", "Filter", "Speichern", "Abbrechen" };
+    static const char *const names[] = { "View", "Band profile", "Width", "Custom kHz per side",
+        "Frames/s", "Waterfall", "Palette", "Minimum dBm", "Maximum dBm",
+        "VFO line", "Filter", "Save", "Cancel" };
     char text[64];
     int16_t *v = draft.v;
     int side = v[sp_key()];
-    const char *profile = sp_scope ? pan_bands[sp_scope - 1].name : "Standard";
+    const char *profile = sp_scope ? pan_bands[sp_scope - 1].name : "Default";
     snprintf(text, sizeof text, "%d/%d   %s", sp_item + 1, M_COUNT,
-             sp_item >= M_PROFILE && sp_item <= M_CUSTOM ? profile : "Spektrum");
+             sp_item >= M_PROFILE && sp_item <= M_CUSTOM ? profile : "Spectrum");
     set_text(sp_context, text);
     set_text(sp_title, names[sp_item]);
     const char *value = text;
@@ -6878,19 +6878,19 @@ static void sp_render(void)
     case M_PROFILE: value = profile; break;
     case M_WIDTH: case M_CUSTOM:
         if (side > 0) snprintf(text, sizeof text, "+/-%d kHz", side);
-        else value = side == -2 ? "Standard" : side == -1 ? "Maximum" : "Bandauto";
+        else value = side == -2 ? "Default" : side == -1 ? "Maximum" : "Auto";
         break;
     case M_FPS: snprintf(text, sizeof text, "%d", v[SP_FPS]); break;
     case M_SPEED: snprintf(text, sizeof text, "1 / %d", 1 << v[SP_SPEED]); break;
     case M_COLOR: value = color_names[v[SP_PALETTE]]; break;
     case M_LOW: case M_HIGH:
         snprintf(text, sizeof text, "%d", v[sp_item == M_LOW ? SP_MIN : SP_MAX]); break;
-    case M_MARK: case M_PASS: value = v[sp_item == M_MARK ? SP_MARK : SP_FILTER] ? "Ein" : "Aus"; break;
-    default: value = sp_item == M_SAVE ? "Uebernehmen" : "Verwerfen"; break;
+    case M_MARK: case M_PASS: value = v[sp_item == M_MARK ? SP_MARK : SP_FILTER] ? "On" : "Off"; break;
+    default: value = sp_item == M_SAVE ? "Apply" : "Discard"; break;
     }
     set_text(sp_value, value);
-    set_text(sp_hint, sp_changing ? "Drehen: Wert\nTippen: fertig" :
-             sp_item >= M_SAVE ? "Tippen: bestaetigen" : "Drehen: Auswahl\nTippen: bearbeiten");
+    set_text(sp_hint, sp_changing ? "Turn to change\nTap to finish" :
+             sp_item >= M_SAVE ? "Tap to confirm" : "Turn to select\nTap to edit");
 }
 
 static void sp_turn(int d)
@@ -6939,7 +6939,7 @@ static void sp_tap(lv_event_t *e)
     if (!atomic_load(&sp_editing)) return;
     if (sp_item == M_SAVE) {
         if (!spectrum_save(&draft, draft_rev)) {
-            set_text(sp_hint, "Konflikt / Fehler\nAbbrechen, neu laden");
+            set_text(sp_hint, "Save failed\nCancel and reopen");
             return;
         }
         sp_close();

@@ -105,23 +105,23 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
 <section id="radiosec">
   <h2 id="rtitle">Radio</h2>
   <details id="spPanel" hidden style="margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px">
-    <summary style="cursor:pointer;color:var(--accent)">Spektrum &amp; Wasserfall</summary>
+    <summary style="cursor:pointer;color:var(--accent)">Spectrum &amp; waterfall</summary>
     <div id="spFields" hidden>
-      <label for="spView">Ansicht</label><select id="spView"><option>Klassisch</option><option>Kombiniert</option><option>Panorama</option></select>
-      <label for="spBand">Breite einstellen für</label><select id="spBand"></select>
-      <label for="spWidth">Ausschnitt um VFO A</label><select id="spWidth"></select>
-      <div id="spCustom" hidden><label for="spKHz">kHz je Seite (1 bis 10 000)</label><input id="spKHz" type="number" step="1" min="1" max="10000"></div>
+      <label for="spView">View</label><select id="spView"><option>Classic</option><option>Combined</option><option>Panorama</option></select>
+      <label for="spBand">Set width for</label><select id="spBand"></select>
+      <label for="spWidth">Span around VFO A</label><select id="spWidth"></select>
+      <div id="spCustom" hidden><label for="spKHz">kHz per side (1 to 10,000)</label><input id="spKHz" type="number" step="1" min="1" max="10000"></div>
       <div id="spHint" class="note"></div>
       <p class="note" id="spOverrides"></p>
-      <label for="spFps">Bilder pro Sekunde</label><select id="spFps"><option>10</option><option>15</option><option>20</option><option>25</option><option>30</option></select>
-      <label for="spSpeed">Wasserfallgeschwindigkeit</label><select id="spSpeed"><option>Jedes Bild</option><option>Jedes zweite Bild</option><option>Jedes vierte Bild</option><option>Jedes achte Bild</option></select>
-      <label for="spPalette">Farbpalette</label><select id="spPalette"><option>Blau – Gelb – Rot</option><option>Glut</option><option>Ozean</option><option>Graustufen</option></select>
+      <label for="spFps">Frames per second</label><select id="spFps"><option>10</option><option>15</option><option>20</option><option>25</option><option>30</option></select>
+      <label for="spSpeed">Waterfall speed</label><select id="spSpeed"><option>Every frame</option><option>Every second frame</option><option>Every fourth frame</option><option>Every eighth frame</option></select>
+      <label for="spPalette">Palette</label><select id="spPalette"><option>Blue – yellow – red</option><option>Fire</option><option>Ocean</option><option>Greyscale</option></select>
       <div style="display:flex;gap:12px"><label>Minimum (dBm)<input type="number" id="spLow" min="-200" max="195"></label><label>Maximum (dBm)<input type="number" id="spHigh" min="-195" max="200"></label></div>
-      <label class="chk"><input type="checkbox" id="spMark">VFO markieren</label>
-      <label class="chk"><input type="checkbox" id="spFilter">Filterbereich zeigen</label>
-      <button id="spSave" type="button">Spektrum speichern</button>
+      <label class="chk"><input type="checkbox" id="spMark">Mark VFO</label>
+      <label class="chk"><input type="checkbox" id="spFilter">Show passband</label>
+      <button id="spSave" type="button">Save spectrum</button>
     </div>
-    <button id="spReload" class="ghost" type="button">Neu laden</button>
+    <button id="spReload" class="ghost" type="button">Reload</button>
     <div id="spMsg" class="note" role="status"></div>
   </details>
   <div id="rlist"></div>
@@ -1338,17 +1338,17 @@ function spectrumSetup(){
   const presets=[0,-1,5,10,25,50,75,100];
   const msg=s=>$('spMsg').textContent=s;
   const widthKey=()=>+$('spBand').value;
-  const name=n=>n===-2?'Standard übernehmen':n===-1?'Maximum':n===0?'Automatisch nach Bandplan':'±'+n+' kHz';
+  const name=n=>n===-2?'Use default':n===-1?'Maximum':n===0?'Automatic by band':'±'+n+' kHz';
   function hint(){
     const n=values[widthKey()]===-2?values[1]:values[widthKey()];
-    $('spHint').textContent=n>0?name(n)+' · '+2*n+' kHz gesamt, begrenzt auf den Empfangsbereich.':name(n);
-    $('spOverrides').textContent='Bandprofile · '+(bands.flatMap((b,i)=>values[i+9]===-2?[]:[b+': '+name(values[i+9])]).join(' · ')||'Alle nutzen den Standard');
+    $('spHint').textContent=n>0?name(n)+' · '+2*n+' kHz total, limited by receiver coverage.':name(n);
+    $('spOverrides').textContent='Band profiles · '+(bands.flatMap((b,i)=>values[i+9]===-2?[]:[b+': '+name(values[i+9])]).join(' · ')||'All bands use the default');
   }
   function showWidth(){
     const k=widthKey(), v=values[k], sel=$('spWidth');
     sel.replaceChildren();
     for(const n of (k===1?presets:[-2,...presets]))sel.add(new Option(name(n),String(n)));
-    sel.add(new Option('Benutzerdefiniert','custom'));
+    sel.add(new Option('Custom','custom'));
     sel.value=v>0&&!presets.includes(v)?'custom':String(v);
     $('spCustom').hidden=sel.value!=='custom';
     $('spKHz').value=v>0?v:50;
@@ -1359,7 +1359,7 @@ function spectrumSetup(){
     rev=d.rev; values=d.values; bands=d.bands;
     $('spFields').hidden=false;
     const sel=$('spBand');
-    sel.replaceChildren(new Option('Standard für alle Bänder','1'));
+    sel.replaceChildren(new Option('Default for all bands','1'));
     bands.forEach((b,i)=>sel.add(new Option(b,String(i+9))));
     sel.value=String(old||1);
     $('spView').selectedIndex=values[0]; $('spFps').value=values[2];
@@ -1377,7 +1377,7 @@ function spectrumSetup(){
       values[5]=$('spLow').valueAsNumber;values[6]=$('spHigh').valueAsNumber;
       values[7]=+$('spMark').checked;values[8]=+$('spFilter').checked;
       if(!values.every(Number.isInteger)||values[5]<-200||values[6]>200||values[6]-values[5]<5)
-        return msg('Ganze dBm-Werte von −200 bis 200 mit mindestens 5 dB Abstand eingeben.');
+        return msg('Enter whole dBm values from −200 to 200 at least 5 dB apart.');
       if(!$('spCustom').hidden && !$('spKHz').reportValidity())return;
     }
     busy=true;
@@ -1385,18 +1385,18 @@ function spectrumSetup(){
     try{
       const opt=save?{method:'POST',headers:{'X-Knob-Spectrum':'1'},body:[rev,...values].join(',')}:{cache:'no-store'};
       const r=await fetch('/api/spectrum',opt);
-      if(r.status===409)return msg('Konflikt oder Speicherfehler. Neu laden und erneut prüfen.');
+      if(r.status===409)return msg('Save failed or settings changed. Reload and check the values.');
       if(!r.ok)throw Error();
       const d=await r.json();
       if(action==='poll'&&rev===d.rev)return;
-      if(action==='poll'&&dirty)return msg('Am Knob geändert. Neu laden verwirft den lokalen Entwurf.');
-      render(d);msg(save?'Im Knob gespeichert.':'');
-    }catch(e){msg('Spektrum-Einstellungen nicht erreichbar. Bitte neu laden.')}
+      if(action==='poll'&&dirty)return msg('Settings changed on the knob. Reloading discards this draft.');
+      render(d);msg(save?'Settings applied.':'');
+    }catch(e){msg('Cannot reach spectrum settings. Please reload.')}
     finally{busy=false;$('spFields').inert=false}
   }
   $('spFields').oninput=e=>{
     if(e.target.id==='spBand')return;
-    dirty=true;msg('Ungespeicherte Änderungen');
+    dirty=true;msg('Unsaved changes');
     if(e.target.id==='spKHz'){
       if(e.target.validity.valid && e.target.value)values[widthKey()]=e.target.valueAsNumber;
       hint();
