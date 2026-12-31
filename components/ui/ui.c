@@ -11,6 +11,7 @@
 #include "clockface.h"
 #include "wallclock.h"
 #include "vfo_tune.h"                         /* FM and AM's channel steps (GitHub #34) */
+#include "src/draw/lv_draw_buf_private.h"      /* LVGL 9.3 draw layer allocation */
 #if VFO_RADIO_ADSB || VFO_RADIO_AIS
 #include "adsb.h"                            /* the radar's map and arithmetic, ships' too */
 #endif
@@ -2518,7 +2519,10 @@ static void edit_publish(void)
     s_have_commit = true;
 }
 
-bool ui_edit_active(void) { return s_edit != ED_NONE || s_sv_open; }
+static bool level_active(void);
+static void level_cancel(void);
+
+bool ui_edit_active(void) { return s_edit != ED_NONE || s_sv_open || level_active(); }
 
 void ui_set_meters(bool on) { s_meters_on = on; }
 
@@ -2543,6 +2547,7 @@ static void volume_turn_now(int32_t detents)
  * under way, and the audio (priority 11, same core) waited: a 49 ms hold on
  * a turn of the volume (2026-10-02). */
 static atomic_int s_edit_detents, s_vol_detents;
+static void level_tick(void);
 
 void ui_edit_rotate(int32_t detents)
 {
@@ -2564,6 +2569,7 @@ static void radar_tick(void);
 static void detents_cb(lv_timer_t *t)
 {
     (void)t;
+    level_tick();
     const int v = atomic_exchange(&s_vol_detents, 0);
     if (v) volume_turn_now(v);
     const int e = atomic_exchange(&s_edit_detents, 0);
@@ -2731,8 +2737,10 @@ void ui_ask_choice_beta(const char titles[][12], const char names[][24], const b
             strlcpy(s_ch_name[i], names[i], sizeof s_ch_name[i]);
             s_ch_beta[i] = beta && beta[i];
         }
-        /* The question comes first: over any editor, and over a warning
-         * that would otherwise sit on top of it. */
+        /* The client's answer timer is already running. Bring the dial
+         * back from the level and wake it before showing the question. */
+        level_cancel();
+        ui_note_activity();
         s_edit       = ED_CHOICE;
         s_edit_n     = n;
         s_edit_idx   = def < n ? def : 0;
@@ -5170,6 +5178,7 @@ static void al_time(uint8_t hour, uint8_t min, char *out, size_t n)
 
 static void al_ring_start(int i)
 {
+    level_cancel();
     const uint32_t now = lv_tick_get();
     s_al_ring    = (int8_t)i;
     s_al_ring_at = tick_mark(now);
@@ -7047,6 +7056,14 @@ static void tap(lv_point_t p, uint32_t held)
     }
 }
 
+/* LVGL applies the inverse transform when searching for a widget. Our
+ * dial also tests its own regions using the display-space pointer. */
+static void face_point(lv_indev_t *indev, lv_point_t *p)
+{
+    lv_indev_get_point(indev, p);
+    lv_obj_transform_point(s_scr, p, LV_OBJ_POINT_TRANSFORM_FLAG_INVERSE);
+}
+
 /* Still pressed. On the S-meter, as soon as the press is long enough, the
  * address card comes up and the motor clicks. With the addresses already
  * up, three seconds ask for the firmware picker, and they make way for the
@@ -7063,7 +7080,7 @@ static void pressing_cb(lv_event_t *e)
         s_hold_arm = false;
         lv_point_t q = s_press_pt;
         lv_indev_t *indev = lv_indev_active();
-        if (indev) lv_indev_get_point(indev, &q);
+        if (indev) face_point(indev, &q);
         if (!s_gestured && in_place(q, s_press_pt) && s_edit == ED_NONE && !s_asking &&
             s_last.link_ok) {
             s_hold_down = true;
@@ -7080,7 +7097,7 @@ static void pressing_cb(lv_event_t *e)
     if (s_press_ant && held >= ANT_HOLD_MS) {
         lv_point_t q = s_press_pt;
         lv_indev_t *indev = lv_indev_active();
-        if (indev) lv_indev_get_point(indev, &q);
+        if (indev) face_point(indev, &q);
         /* Not for a finger on its way somewhere -- a swipe from the slab --
          * nor once the radio is on the air, or gone. Nor, for now, with the
          * finger away from where it pressed: a drag, or the glass misplacing
@@ -7101,7 +7118,7 @@ static void pressing_cb(lv_event_t *e)
         /* Not for a finger on its way somewhere: a swipe, or a drag. */
         lv_point_t q = s_press_pt;
         lv_indev_t *indev = lv_indev_active();
-        if (indev) lv_indev_get_point(indev, &q);
+        if (indev) face_point(indev, &q);
         if (s_gestured || LV_ABS(q.x - s_press_pt.x) > TAP_SLOP ||
             LV_ABS(q.y - s_press_pt.y) > TAP_SLOP) return;
         s_press_tap  = false;
@@ -7159,7 +7176,7 @@ static void release_cb(lv_event_t *e)
         s_press_ant = false;
         lv_point_t q = s_press_pt;
         lv_indev_t *indev = lv_indev_active();
-        if (indev) lv_indev_get_point(indev, &q);
+        if (indev) face_point(indev, &q);
         if (s_gestured || LV_ABS(q.x - s_press_pt.x) > TAP_SLOP ||
             LV_ABS(q.y - s_press_pt.y) > TAP_SLOP) {
             note("PTT not keyed: a %s from the slab, %d,%d to %d,%d",
@@ -7203,7 +7220,7 @@ static void release_cb(lv_event_t *e)
     lv_indev_t *indev = lv_indev_active();
     if (indev) {
         lv_point_t q;
-        lv_indev_get_point(indev, &q);
+        face_point(indev, &q);
         if (LV_ABS(q.x - s_press_pt.x) > TAP_SLOP ||
             LV_ABS(q.y - s_press_pt.y) > TAP_SLOP) return;   /* a drag */
     }
@@ -7370,7 +7387,7 @@ static void touch_cb(lv_event_t *e)
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
     lv_point_t p;
-    lv_indev_get_point(indev, &p);
+    face_point(indev, &p);
     ui_note_activity();
     ui_note_user();                     /* a finger on the glass: someone is listening */
     /* The dial's own VOLUME panel keeps no tap from the face: it goes, and the
@@ -7608,6 +7625,158 @@ static void touch_cb(lv_event_t *e)
     s_press_tap = true;
 }
 
+/* --- level the glass ----------------------------------------------------- */
+
+/* LVGL's rotation is clockwise in tenths of a degree. Leave a zero-trim
+ * screen on the ordinary partial redraw path. */
+void ui_trim_screen(lv_obj_t *screen, int degrees)
+{
+    if (lv_obj_get_style_transform_rotation(screen, 0) == degrees * 10) return;
+    lv_obj_set_style_transform_pivot_x(screen, CX, 0);
+    lv_obj_set_style_transform_pivot_y(screen, CY, 0);
+    lv_obj_set_style_transform_rotation(screen, degrees * 10, 0);
+    lv_obj_invalidate(screen);
+}
+
+void ui_trim_changed(void)
+{
+    if (!s_scr || !lvgl_port_lock(0)) return;
+    ui_note_activity();
+    ui_trim_screen(s_scr, net_prov_trim());
+    lvgl_port_unlock();
+}
+
+/* The knob task never takes the LVGL lock. One atomic holds both the draft
+ * angle and whether this screen owns the knob, including the last detent
+ * before a tap, even if the display timer hasn't run yet. */
+#define LEVEL_CLOSED (NET_TRIM_MAX + 1)
+static atomic_int s_level_degrees = LEVEL_CLOSED;
+static lv_obj_t *s_level_screen, *s_level_label;
+static uint32_t s_level_lift;
+
+static bool level_active(void)
+{
+    return atomic_load(&s_level_degrees) != LEVEL_CLOSED;
+}
+
+static bool dial_busy(void)
+{
+#if CLOCK_FACE
+    if (ui_alarm_ringing()) return true;
+#endif
+#if PHONE_FACE
+    if (s_last.call >= 1 && s_last.call <= 3) return true;
+#endif
+    return s_last.tx || s_last.keyed;
+}
+
+/* An interruption takes the glass back. Discard the draft and leave the
+ * first tap for the dial. */
+static void level_cancel(void)
+{
+    if (!level_active()) return;
+    atomic_store(&s_level_degrees, LEVEL_CLOSED);
+    if (lv_screen_active() == s_level_screen) lv_screen_load(s_scr);
+}
+
+static bool level_turn(int32_t detents)
+{
+    int old = atomic_load(&s_level_degrees);
+    while (old != LEVEL_CLOSED) {
+        int next = old + detents;
+        if (next > NET_TRIM_MAX) next = NET_TRIM_MAX;
+        if (next < -NET_TRIM_MAX) next = -NET_TRIM_MAX;
+        if (atomic_compare_exchange_weak(&s_level_degrees, &old, next)) return true;
+    }
+    return false;
+}
+
+static void level_draw(int8_t degrees)
+{
+    char text[8];
+    snprintf(text, sizeof text, "%s%d°", degrees > 0 ? "+" : "", degrees);
+    lv_label_set_text(s_level_label, text);
+    ui_trim_screen(s_level_screen, degrees);
+}
+
+static void level_tick(void)
+{
+    int degrees = atomic_load(&s_level_degrees);
+    if (degrees == LEVEL_CLOSED) return;
+    if (lv_screen_active() != s_level_screen) {
+        level_cancel();
+    } else if (lv_obj_get_style_transform_rotation(s_level_screen, 0) != degrees * 10) {
+        level_draw(degrees);
+    }
+}
+
+static void level_save(lv_event_t *e)
+{
+    (void)e;
+    int degrees = atomic_exchange(&s_level_degrees, LEVEL_CLOSED);
+    if (degrees == LEVEL_CLOSED) return;
+    net_prov_save_trim((int8_t)degrees);
+    ui_trim_screen(s_scr, degrees);
+    ui_note_activity();
+    s_level_lift = tick_mark(lv_tick_get());
+    lv_screen_load(s_scr);
+}
+
+static void level_bar(int w, int h, int dy)
+{
+    lv_obj_t *bar = lv_obj_create(s_level_screen);
+    lv_obj_remove_style_all(bar);
+    lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(bar, w, h);
+    lv_obj_set_style_bg_color(bar, C_TEXT, 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_align(bar, LV_ALIGN_CENTER, 0, dy);
+}
+
+bool ui_level_open(void)
+{
+    if (!s_scr || !lvgl_port_lock(200)) return false;
+    if (level_active() && lv_screen_active() == s_level_screen) {
+        lvgl_port_unlock();
+        return true;
+    }
+    /* A separate screen owns the tap. Never cover an active or pending PTT,
+     * or take a press already down on the dial as the save. */
+    lv_indev_t *touch = lv_indev_get_next(NULL);
+    if (!touch || lv_indev_get_state(touch) == LV_INDEV_STATE_PRESSED ||
+        lv_screen_active() != s_scr || dial_busy() || s_asking || ui_edit_active() ||
+        s_ptt_armed || s_ptt_tap || s_slab_wait || s_hold_arm || s_hold_down || s_hold_up) {
+        lvgl_port_unlock();
+        return false;
+    }
+    ui_note_activity();
+    if (!s_level_screen) {
+        s_level_screen = lv_obj_create(NULL);
+        lv_obj_remove_flag(s_level_screen, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(s_level_screen, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(s_level_screen, C_BG, 0);
+        level_bar(320, 3, 0);
+        level_bar(3, 36, -18);
+        s_level_label = lv_label_create(s_level_screen);
+        lv_obj_set_style_text_font(s_level_label, &lv_font_montserrat_48, 0);
+        lv_obj_set_style_text_color(s_level_label, C_WARN, 0);
+        lv_obj_align(s_level_label, LV_ALIGN_CENTER, 0, -85);
+        lv_obj_t *hint = lv_label_create(s_level_screen);
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_color(hint, C_TEXT2, 0);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_text(hint, "Turn to level\nTap to save");
+        lv_obj_align(hint, LV_ALIGN_CENTER, 0, 80);
+        lv_obj_add_event_cb(s_level_screen, level_save, LV_EVENT_CLICKED, NULL);
+    }
+    int degrees = net_prov_trim();
+    atomic_store(&s_level_degrees, degrees);
+    level_draw(degrees);
+    lv_screen_load(s_level_screen);
+    lvgl_port_unlock();
+    return true;
+}
+
 /* --- build --------------------------------------------------------------- */
 
 static lv_obj_t *mklabel(const lv_font_t *f, lv_color_t c, int x, int y,
@@ -7802,6 +7971,7 @@ static void build(void)
     }
 #endif
     s_scr = lv_screen_active();
+    ui_trim_screen(s_scr, net_prov_trim());
     lv_obj_set_style_bg_color(s_scr, C_BG, 0);
     lv_obj_remove_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
     /* The screen carries default padding, and lv_obj_set_pos() is relative to
@@ -8506,6 +8676,12 @@ bool ui_ask_update(const char *version, const char *running, bool restart_first)
 {
     if (!s_scr || !version) return false;
     if (!lvgl_port_lock(200)) return false;
+    /* Recheck under the lock. The page may have opened the level, or an
+     * alarm or call taken the dial back and claimed the next tap. */
+    if (ui_edit_active() || dial_busy()) {
+        lvgl_port_unlock();
+        return false;
+    }
     /* Tags may or may not carry a "v"; the dial shows the number. */
     if (*version == 'v') version++;
     if (running && *running == 'v') running++;
@@ -8676,8 +8852,25 @@ static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
     } else {
         waking = false;
     }
+    /* The CST816 can briefly lose a finger. A return just after saving
+     * belongs to the level screen, even over the dial's PTT slab. */
+    if (s_level_lift) {
+        if (lv_tick_elaps(s_level_lift) >= PTT_REARM_MS) s_level_lift = 0;
+        else if (state == LV_INDEV_STATE_PRESSED) {
+            waking = true;
+            s_level_lift = tick_mark(lv_tick_get());
+        }
+    }
     data->point = at;
     data->state = waking ? LV_INDEV_STATE_RELEASED : state;
+}
+
+/* Transform layers can dwarf the 64 KiB LVGL pool. Put their pixel data
+ * in PSRAM, preserving the port's two internal DMA buffers. */
+static void *layer_pixels(size_t bytes, lv_color_format_t format)
+{
+    (void)format;
+    return heap_caps_malloc(bytes + LV_DRAW_BUF_ALIGN - 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 esp_err_t ui_init(void)
@@ -8691,6 +8884,10 @@ esp_err_t ui_init(void)
      * PANEL_CORE. */
     pc.task_affinity = PANEL_CORE;
     ESP_RETURN_ON_ERROR(lvgl_port_init(&pc), TAG, "lvgl port");
+    /* Install before the first display or dynamically allocated draw buffer. */
+    lv_draw_buf_handlers_t *handlers = lv_draw_buf_get_handlers();
+    handlers->buf_malloc_cb = layer_pixels;
+    handlers->buf_free_cb = heap_caps_free;
 
     lvgl_port_display_cfg_t dc = {
         .io_handle     = panel_io_handle(),
@@ -9444,6 +9641,7 @@ void ui_update(const ui_state_t *st)
     if (!st || !s_scr) return;
     if (!lvgl_port_lock(20)) return;      /* never block the caller */
     s_last = *st;                         /* editors open on the live value */
+    if (dial_busy()) level_cancel();
     /* Held to transmit, and the link gone (or the radio a receiver now): the
      * over ends here. Back, the link keys nothing until a new press. */
     if ((!st->link_ok || st->rx_only) && (s_hold_arm || s_hold_down || s_hold_up))
@@ -10531,12 +10729,22 @@ void ui_note_activity(void)
     set_level(LVL_LIT);
 }
 
-bool ui_wake(void)
+/* Spend the rest of a brisk turn on waking too. Only the knob task calls. */
+#define WAKE_TURN_MS 400
+bool ui_consume_turn(int32_t detents)
 {
     if (!s_scr) return false;
-    const bool hidden = screen_hidden();
+    static uint32_t woke_at;
+    const bool waking = screen_hidden() || (s_level == LVL_SAVER_DIM && level_active());
     ui_note_activity();
-    return hidden;
+    ui_note_user();
+#if CLOCK_FACE
+    if (ui_alarm_ringing()) { ui_clock_turn(detents); return true; }
+#endif
+    if (waking) woke_at = tick_mark(lv_tick_get());
+    if (woke_at && lv_tick_elaps(woke_at) < WAKE_TURN_MS) return true;
+    woke_at = 0;
+    return level_turn(detents);
 }
 
 void ui_screen_set(const net_screen_t *c)

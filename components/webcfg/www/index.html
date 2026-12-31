@@ -1017,6 +1017,8 @@ body.pwforce .wrap>:not(.pwkeep){display:none!important}
          <select id="turn"><option value="0">At the top</option>
            <option value="1">At the bottom</option></select></div>
   </div>
+  <button type="button" id="level">Level the screen</button>
+  <div class="note" role="status" id="levelmsg"></div>
   <p class="note" id="dimnote">Turning the knob, touching the screen or
      transmitting all count as use. Each time counts from the one before:
      the screensaver after a minute, dimmed a minute later, dark a minute
@@ -2748,6 +2750,13 @@ async function svxSave(){
   if(r.ok){ $('spass').value=''; $('spassclear').checked=false; svxPoll(); }
   return r.ok ? '' : await r.text();
 }
+$('level').onclick=async()=>{
+  const msg=$('levelmsg');
+  try{
+    const r=await fetch('/api/config',{method:'POST',body:new URLSearchParams({do:'level'})});
+    msg.textContent=r.ok?'Turn the knob to level the line, then tap the screen to save.':await r.text();
+  }catch(e){ msg.textContent='The knob did not answer.' }
+};
 function say(t,ok){ $('msg').textContent=t; $('msg').style.color=ok?'var(--ok)':'var(--bad)' }
 $('enroll').onclick=async()=>{
   const e=await svxSave();

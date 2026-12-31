@@ -53,6 +53,7 @@
 #include "esp_lvgl_port.h"
 #include "hal_touch.h"
 #include "panel.h"
+#include "saver.h"
 #include "ui.h"
 #include "vfo_tune.h"
 #if VFO_RADIO_CLOCK
@@ -163,6 +164,9 @@ bool wallclock_now(struct tm *local, struct tm *utc, uint16_t *ms)
 }
 uint32_t wallclock_age_s(void) { return clock_set ? 60 : UINT32_MAX; }
 bool net_prov_clock24(void) { return true; }
+static int8_t saved_trim;
+int8_t net_prov_trim(void) { return saved_trim; }
+void net_prov_save_trim(int8_t degrees) { saved_trim = degrees; }
 /* The configuration page's "Hold the PTT to transmit": off, as it ships --
  * every face's runs take the slab as a toggle -- and on for hold_runs(). */
 static bool ptt_hold;
@@ -1833,6 +1837,7 @@ static void hold_runs(void)
     hold_for(400);
     CHECK(held.keys == 0 && !st.keyed);
     hrun(11000);
+    CHECK(ui_take_update_answer() == -1);
 
     where = "hold on: the setting turned off mid-over: the lift still unkeys";
     held_reset();
@@ -6029,6 +6034,224 @@ static void turned(void)
     ui_take_ptt_tap();
 }
 
+/* The long white reference line, well away from text and centre mark. */
+static int line_y(int x)
+{
+    for (int y = 145; y < 215; y++)
+        if ((fb[y * W + x] & 0x07e0) >= 0x0400) return y;
+    return -1;
+}
+
+/* Same instant on both clocks. Compare the direct panel blit with the
+ * untrimmed picture sampled independently at the expected angle. */
+static void trimmed_clocks(int degrees)
+{
+    const float angle = degrees * 3.14159265f / 180;
+    const float cs = cosf(angle), sn = sinf(angle);
+    const uint8_t kinds[] = { NET_SAVER_CLOCK, NET_SAVER_DIGITAL, NET_SAVER_DRIFT };
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+        const uint8_t kind = kinds[i];
+        saved_trim = 0;
+        ui_trim_changed();
+        saver_start(disp, kind);
+        memcpy(saver_fb, fb, sizeof fb);
+        saver_stop();
+        ui_set_turned(degrees > 0);
+        saved_trim = degrees;
+        ui_trim_changed();
+        saver_start(disp, kind);
+        int diff = 0, ink = 0;
+        for (int y = -180; y < 180; y++)
+            for (int x = -180; x < 180; x++) {
+                if (x*x + y*y > 178*178) continue;
+                int u = 180 + lroundf(x*cs + y*sn), v = 180 + lroundf(y*cs - x*sn);
+                ink += saver_fb[v * W + u] != 0;
+                int idx = (180+y) * W + 180+x;
+                diff += fb[degrees > 0 ? idx : W * H - 1 - idx] != saver_fb[v * W + u];
+            }
+        CHECK(ink > 100 && diff < 200);  /* fixed-point rounding at half pixels */
+        if (kind == NET_SAVER_CLOCK) {
+            /* A moving hand updates only a box. Compare it to a fresh
+             * whole frame at that same second, including its neighbours. */
+            now_ms += 1000;
+            saver_frame(now_ms);
+            memcpy(saver_fb, fb, sizeof fb);
+            saver_stop();
+            saver_start(disp, kind);
+            CHECK(!memcmp(saver_fb, fb, sizeof fb));
+        }
+        saver_stop();
+        ui_set_turned(true);
+    }
+    lv_obj_invalidate(lv_screen_active());
+}
+
+static void level_screen(const char *dir)
+{
+    base(); settle(); quiet();
+    lv_obj_t *dial_screen = lv_screen_active();
+    where = "level starts at zero, no turn taken before opening";
+    CHECK(!ui_consume_turn(1));
+    CHECK(ui_level_open());
+    run(100);
+    CHECK(abs(line_y(40) - 180) <= 2 && abs(line_y(320) - 180) <= 2);
+    for (int sign = 1; sign >= -1; sign -= 2) {
+        where = sign > 0 ? "three degrees clockwise" : "three degrees anticlockwise";
+        if (sign < 0) CHECK(ui_level_open());
+        int before = saved_trim;
+        for (int i = 0; i < (sign > 0 ? 3 : 6); i++) {
+            CHECK(ui_consume_turn(sign));
+            run(40);
+        }
+        CHECK(saved_trim == before);
+        CHECK(shown(sign > 0 ? "+3°" : "-3°"));
+        CHECK(abs(line_y(40) - (180 - sign * 7)) <= 2);
+        CHECK(abs(line_y(320) - (180 + sign * 7)) <= 2);
+        picture(dir, sign > 0 ? "level-plus" : "level-minus");
+        where = "tap over PTT saves, a finger bouncing back cannot key";
+        tap_at(SLAB_X, SLAB_Y, 80);
+        tap_at(SLAB_X, SLAB_Y, 200);
+        settle();
+        CHECK(saved_trim == sign * 3 && lv_screen_active() == dial_screen);
+        CHECK(!ptt() && !ui_take_ptt_hold() && !ui_consume_turn(1));
+        CHECK(lv_obj_get_style_transform_rotation(dial_screen, 0) == sign * 30);
+        where = "the clocks and drifting readout follow the saved angle";
+        trimmed_clocks(sign * 3);
+#if VFO_RADIO_ICOM
+        /* (50,146) or (310,146) on a frequency digit, rotated about
+         * (180,180). Without the inverse the tap hits the row above. */
+        where = "a finger on a tilted digit chooses its step with either cable position";
+        for (int bottom = 0; bottom <= 1; bottom++) {
+            ui_set_turned(bottom);
+            run(80);
+            (void)ui_take_step_request();
+            int x = 180 - sign * 128, y = 139;
+            tap_at(bottom ? x : W - 1 - x, bottom ? y : H - 1 - y, 80);
+            CHECK(ui_take_step_request() > 0 && !ui_edit_active());
+        }
+#endif
+    }
+    where = "one detent at a time, bounded at both ends";
+    CHECK(ui_level_open());
+    CHECK(ui_consume_turn(-20)); run(60); CHECK(shown("-10°"));
+    CHECK(ui_consume_turn(30)); run(60); CHECK(shown("+10°"));
+    CHECK(ui_consume_turn(-10)); run(60);
+    tap_at(180, 180, 80); settle();
+    CHECK(saved_trim == 0 && lv_obj_get_style_transform_rotation(dial_screen, 0) == 0);
+}
+
+static void level_interruptions(void)
+{
+    lv_obj_t *dial_screen = lv_screen_active();
+    where = "a second press of Level the screen keeps the unsaved angle";
+    CHECK(ui_level_open());
+    CHECK(ui_consume_turn(2)); run(60);
+    CHECK(ui_level_open());
+    run(60);
+    CHECK(shown("+2°") && !saved_trim);
+
+    where = "an update waits for the level, with no unseen timeout";
+    CHECK(ui_edit_active());
+    CHECK(!ui_ask_update("v2.0", "v1.0", true));
+    run(10100);
+    CHECK(ui_take_update_answer() == 0 && shown("+2°"));
+    tap_at(180, 180, 60); settle();
+    CHECK(saved_trim == 2 && !ui_edit_active());
+    CHECK(ui_ask_update("v2.0", "v1.0", true)); run(100);
+    CHECK(shown("UPDATE 2.0") && !ui_level_open());
+    tap_at(180, 30, 60); settle();
+    CHECK(ui_take_update_answer() == -1);
+
+    const net_screen_t stages[] = {
+        { NET_SAVER_NONE, 0, 1, 0 }, { NET_SAVER_NONE, 0, 0, 1 }, { NET_SAVER_DIGITAL, 1, 0, 0 },
+    };
+    for (size_t i = 0; i < sizeof stages / sizeof *stages; i++) {
+        where = "dim, dark or on a saver, the whole waking turn leaves the draft alone";
+        ui_screen_set(&stages[i]);
+        CHECK(ui_level_open());
+        CHECK(ui_consume_turn(-2)); run(60);
+        now_ms += 61000; ui_dim_tick(false); run(100);
+        CHECK(i == 2 ? saver_running() : backlight == (i == 0 ? 18 : 0));
+        CHECK(ui_consume_turn(1)); run(100);
+        CHECK(ui_consume_turn(2)); run(100);
+        CHECK(backlight == 204 && !saver_running() && shown("0°"));
+        run(300);
+        CHECK(ui_consume_turn(2)); run(60);
+        CHECK(shown("+2°"));
+        tap_at(180, 180, 60); settle();
+        CHECK(saved_trim == 2 && lv_screen_active() == dial_screen);
+    }
+    ui_screen_set(&(net_screen_t){ NET_SAVER_NONE, 0, 0, 0 });
+
+#if VFO_RADIO_MULTIFLEX || VFO_RADIO_ICOM
+    where = "the radio's question takes the glass and the first turn from the level";
+#if VFO_RADIO_MULTIFLEX
+    static const char titles[][12] = { "STATION", "DIAL FOR" };
+    static const char names[][24] = { "OWN", "Shack" };
+#else
+    static const char titles[][12] = { "IC-705", "IC-705" };
+    static const char names[][24] = { "KEEP ON", "STANDBY" };
+#endif
+    CHECK(ui_level_open());
+    CHECK(ui_consume_turn(3)); run(60);
+    ui_ask_choice(NULL, NULL, 0, 0);
+    CHECK(shown("+5°"));
+#if VFO_RADIO_MULTIFLEX
+    /* A question can arrive after the owner has left the level in the dark. */
+    ui_screen_set(&(net_screen_t){ NET_SAVER_NONE, 0, 0, 1 });
+    now_ms += 61000; ui_dim_tick(false); run(100);
+    CHECK(backlight == 0);
+#endif
+    ui_ask_choice(titles, names, 2, 0); run(60);
+    CHECK(lv_screen_active() == dial_screen && backlight == 204);
+    CHECK(ui_choice_active() && shown(titles[0]) && shown(names[0]));
+    CHECK(!ui_level_open() && saved_trim == 2);
+#if VFO_RADIO_MULTIFLEX
+    /* Answer just before Flex would take its default at 30 seconds. */
+    run(29000);
+    CHECK(shown(names[0]) && ui_take_choice() == -1);
+#endif
+    if (!ui_consume_turn(1)) ui_edit_rotate(1);
+    run(60);
+    CHECK(shown(names[1]));
+    tap_at(180, 180, 60); settle();
+    CHECK(ui_take_choice() == 1 && !ui_choice_active());
+    CHECK(saved_trim == 2 && lv_obj_get_style_transform_rotation(dial_screen, 0) == 20);
+    ui_screen_set(&(net_screen_t){ NET_SAVER_NONE, 0, 0, 0 });
+#elif VFO_RADIO_CLOCK
+    where = "an alarm takes the glass from the level and the first turn snoozes it";
+    net_alarms_t al = { .snooze_min = 1, .ring_min = 1, .volume = 60 };
+    int m = next_minute();
+    al.a[0] = (alarm_t){ (uint8_t)(m / 60), (uint8_t)(m % 60), 0, true };
+    ui_alarms_set(&al); run(100);
+    CHECK(ui_level_open());
+    CHECK(ui_consume_turn(3));
+    to_minute();
+    CHECK(ui_alarm_ringing() && shown("TAP TO STOP\nTURN TO SNOOZE"));
+    CHECK(!ui_level_open());
+    CHECK(!ui_ask_update("v2.0", "v1.0", true));
+    CHECK(ui_consume_turn(1)); run(100);
+    CHECK(!ui_alarm_ringing() && lv_screen_active() == dial_screen && saved_trim == 2);
+    run(60000);
+    CHECK(ui_alarm_ringing());
+    tap_at(180, 180, 60); run(100);
+    CHECK(!ui_alarm_ringing() && saved_trim == 2);
+#elif VFO_RADIO_PHONE
+    where = "a call takes the glass from the level and the first tap answers";
+    CHECK(ui_level_open());
+    CHECK(ui_consume_turn(3)); run(60);
+    (void)ui_take_call_req();
+    st.call = 2; run(60);
+    CHECK(shown("ANSWER") && !ui_level_open());
+    CHECK(!ui_ask_update("v2.0", "v1.0", true));
+    tap_at(SLAB_X + 60, SLAB_Y, 80);
+    CHECK(ui_take_call_req() == 1 && !ptt() && saved_trim == 2);
+    st.call = 3; run(60); CHECK(!ui_level_open());
+    st.call = 1; run(60); CHECK(!ui_level_open());
+    st.call = 0; run(60);
+#endif
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -6037,7 +6260,12 @@ int main(int argc, char **argv)
     /* As a knob with its USB cable at the bottom: the glass the way it
      * comes, the face drawn as the harness compares it. */
     ui_set_turned(true);
+    saved_trim = -3;
     if (ui_init() != ESP_OK) { printf("ui_init failed\n"); return 2; }
+    where = "the dial starts at the saved angle";
+    CHECK(lv_obj_get_style_transform_rotation(lv_screen_active(), 0) == -30);
+    saved_trim = 0;
+    ui_trim_changed();
     run(100);
     runs(dir);
 #if VFO_RADIO_MULTIFLEX || VFO_RADIO_ICOM || VFO_RADIO_SVXCONNECT || VFO_RADIO_AETHERSDR
@@ -6053,6 +6281,8 @@ int main(int argc, char **argv)
     brightness();
     screensaver(dir);
     turned();
+    level_screen(dir);
+    level_interruptions();
     if (least_room < 99) printf("%s: the battery, %d px clear of anything else at the least\n", argv[0], least_room);
     if (knob_least_room < 99)
         printf("%s: the knob's own battery, %d px clear of anything else at the least\n", argv[0], knob_least_room);

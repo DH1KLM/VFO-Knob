@@ -172,6 +172,12 @@ void     net_prov_save_brightness(uint8_t percent);
 bool     net_prov_turned(void);
 void     net_prov_save_turned(bool turned);
 
+/* Glass alignment in whole degrees clockwise, in addition to the cable
+ * position. Shared by all firmwares on this knob. */
+#define NET_TRIM_MAX 10
+int8_t   net_prov_trim(void);
+void     net_prov_save_trim(int8_t degrees);
+
 /* The EpiBeam firmware's array: its directions, 4 (a 4-square's N, E, S, W)
  * or 8, 4 until set; and the one the beam was left on, kept for the next
  * start -- 0 is N, on round clockwise (components/vfo_core beam.h). Fewer

@@ -160,6 +160,7 @@ void ui_splash_start(void)
     lv_obj_move_foreground(brand);
     lv_obj_move_foreground(prod);
 
+    ui_trim_screen(s_splash, net_prov_trim());
     lv_screen_load(s_splash);
 
     /* Logo settles, then the names, while the sweep completes around them. */
@@ -243,6 +244,7 @@ void ui_updating_show(void)
     lv_label_set_text(s_upd_msg, "Do not unplug");
     lv_obj_set_style_text_color(s_upd_msg, lv_color_hex(0xFF9A3C), 0);
     lv_obj_align(s_upd_msg, LV_ALIGN_CENTER, 0, 58);
+    ui_trim_screen(s_upd, net_prov_trim());
     lv_screen_load(s_upd);
     lvgl_port_unlock();
 }

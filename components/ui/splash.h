@@ -1,4 +1,8 @@
 #pragma once
+#include "lvgl.h"
+
+/* Apply the glass alignment to a screen before it is shown, under the LVGL lock. */
+void ui_trim_screen(lv_obj_t *screen, int degrees);
 
 /* The RF.Guru logo's gold, for whatever outside the splash wears the brand:
  * the power bar in transmit. */
