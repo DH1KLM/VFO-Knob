@@ -38,6 +38,7 @@ static lv_display_t *s_disp;
 static lv_timer_t   *s_refr;         /* LVGL's refresh, paused */
 static bool          s_on, s_turned;
 static uint8_t       s_kind;
+static uint16_t     *s_ck;           /* the analog clock's full PSRAM frame */
 
 /* xorshift32: the rain's randomness, the same every run on the PC. */
 static uint32_t s_rng = 0x2545F491u;
@@ -63,12 +64,53 @@ static inline uint16_t swap16(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); 
  * its buffers again. */
 static void fence(void) { esp_lcd_panel_disp_on_off(panel_handle(), true); }
 
+/* Inverse sample directly into a DMA row. The clock's dirty box rotates
+ * over neighbouring pixels of the same frame. Outside a drifting picture
+ * there is only black. The final 180 degree cable flip is independent. */
+static void trim_row(uint16_t *out, int x, int y, int width, int cs, int sn,
+                     const uint16_t *src, const lv_area_t *bounds, int stride)
+{
+    const int c = SCR / 2;
+    const int mid = c * LV_TRIGO_SIN_MAX + LV_TRIGO_SIN_MAX / 2;
+    int sx = mid + (x - c) * cs + (y - c) * sn;
+    int sy = mid - (x - c) * sn + (y - c) * cs;
+    for (int i = 0; i < width; i++, sx += cs, sy -= sn) {
+        int u = sx >> LV_TRIGO_SHIFT, v = sy >> LV_TRIGO_SHIFT;
+        uint16_t pixel = 0;
+        if (u >= bounds->x1 && u <= bounds->x2 && v >= bounds->y1 && v <= bounds->y2)
+            pixel = src[(v - bounds->y1) * stride + u - bounds->x1];
+        out[s_turned ? width - 1 - i : i] = swap16(pixel);
+    }
+}
+
 /* A rectangle of the screen as the face sees it, `src` w wide with `stride`
  * pixels a row (NULL: all `fill`), to the panel in as few transfers as
  * LVGL's buffers allow. */
 static void put(int x, int y, int w, int h, const uint16_t *src, int stride, uint16_t fill)
 {
     if (w <= 0 || h <= 0) return;
+    /* Rain has only the current column in memory. Turning that rectangle
+     * would overwrite its neighbours without a second, full picture. */
+    const int trim = s_kind == NET_SAVER_MATRIX ? 0 :
+                     lv_obj_get_style_transform_rotation(lv_screen_active(), 0) / 10;
+    lv_area_t bounds = { x, y, x + w - 1, y + h - 1 };
+    int cs = 0, sn = 0;
+    if (trim) {
+        lv_area_t a = bounds;
+        lv_obj_get_transformed_area(lv_screen_active(), &a, LV_OBJ_POINT_TRANSFORM_FLAG_NONE);
+        /* Round outwards, including the edge of a sampled source pixel. */
+        x = LV_MAX(0, a.x1 - 1);
+        y = LV_MAX(0, a.y1 - 1);
+        w = LV_MIN(SCR, a.x2 + 2) - x;
+        h = LV_MIN(SCR, a.y2 + 2) - y;
+        if (w <= 0 || h <= 0) return;
+        cs = lv_trigo_cos(trim);
+        sn = lv_trigo_sin(trim);
+        if (src && s_kind == NET_SAVER_CLOCK) {
+            src = s_ck;
+            bounds = (lv_area_t){ 0, 0, SCR - 1, SCR - 1 };
+        }
+    }
     const int per = (int)(s_dma_px / (uint32_t)w);
     for (int r = 0; r < h; r += per) {
         const int n = h - r < per ? h - r : per;
@@ -79,6 +121,10 @@ static void put(int x, int y, int w, int h, const uint16_t *src, int stride, uin
             uint16_t *o = d + (size_t)(s_turned ? n - 1 - j : j) * w;
             if (!src) {
                 for (int i = 0; i < w; i++) o[i] = swap16(fill);
+                continue;
+            }
+            if (trim) {
+                trim_row(o, x, y + r + j, w, cs, sn, src, &bounds, stride);
                 continue;
             }
             const uint16_t *s = src + (size_t)(r + j) * stride;
@@ -424,7 +470,6 @@ static void freq_frame(uint32_t now)
  * Its analog faces; the shack clock's while that face is the digital one,
  * which the Digital clock saver has already, drifting. */
 
-static uint16_t *s_ck;           /* the face, 360 x 360 */
 static uint32_t  s_ck_due;
 
 static bool ck_start(uint32_t now)

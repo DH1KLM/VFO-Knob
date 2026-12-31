@@ -329,6 +329,7 @@ static bool     s_ck_sec = true;    /* ...with a second hand */
 static void     screen_load(kv_handle_t h);
 static uint8_t  s_bright = 80;      /* the screen lit, percent: 80 is the 200 of 255 it always was */
 static bool     s_turned;           /* the USB cable at the bottom: the screen turned 180 degrees */
+static int8_t   s_trim;             /* glass alignment, degrees clockwise */
 static uint8_t  s_beam_n = 4;       /* EpiBeam: the array's directions, 4 or 8 */
 static uint8_t  s_beam_dir;         /* ...and the one the beam was left on, 0 = N */
 static uint8_t  s_jack_db;          /* the jack's level above the VOLUME, dB */
@@ -853,6 +854,9 @@ void net_prov_load_settings(void)
     if (kv_get_u8(h, "cksec", &v) == ESP_OK) s_ck_sec = v != 0;
     if (kv_get_u8(h, "bright", &v) == ESP_OK && v >= NET_PROV_BRIGHT_MIN && v <= 100) s_bright = v;
     if (kv_get_u8(h, "turn", &v) == ESP_OK && v <= 1) s_turned = v;
+    int8_t trim;
+    if (kv_get_i8(h, "trim", &trim) == ESP_OK && trim >= -NET_TRIM_MAX && trim <= NET_TRIM_MAX)
+        s_trim = trim;
     if (kv_get_u8(h, "beamn", &v) == ESP_OK && (v == 4 || v == 8)) s_beam_n = v;
     if (kv_get_u8(h, "beamd", &v) == ESP_OK && v < s_beam_n) s_beam_dir = v;
     if (kv_get_u8(h, "jackdb", &v) == ESP_OK && v <= NET_PROV_JACK_DB_MAX && v % 3 == 0) s_jack_db = v;
@@ -1285,6 +1289,16 @@ void net_prov_save_turned(bool turned)
     if (turned == s_turned) return;
     s_turned = turned;
     kv_set_u8(kv(), "turn", turned);
+    kv_commit_now(kv());
+}
+
+int8_t net_prov_trim(void) { return s_trim; }
+
+void net_prov_save_trim(int8_t degrees)
+{
+    if (degrees < -NET_TRIM_MAX || degrees > NET_TRIM_MAX || degrees == s_trim) return;
+    s_trim = degrees;
+    kv_set_i8(kv(), "trim", degrees);
     kv_commit_now(kv());
 }
 
